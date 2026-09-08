@@ -5,7 +5,7 @@ import { generateId } from '../lib/calc';
 import type { Load } from '../types';
 
 export function DashboardRoute() {
-  const { loads, addLoad, removeLoad, clearLoads } = useAppLoads();
+  const { loads, addLoad, removeLoad, updateLoad, clearLoads } = useAppLoads();
   const { company, carrier } = useAppSettings();
   const { profile, canUploadFile, canAddManual, refreshProfile } = useAuth();
 
@@ -30,6 +30,7 @@ export function DashboardRoute() {
       onLoadExtracted={handleLoadExtracted}
       onManualLoad={handleManualLoad}
       onRemoveLoad={id => removeLoad(id).catch(console.error)}
+      onUpdateLoad={(id, updates) => updateLoad(id, updates).catch(console.error)}
       onClearLoads={() => clearLoads().catch(console.error)}
     />
   );

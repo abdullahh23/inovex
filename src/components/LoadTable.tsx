@@ -1,13 +1,36 @@
-import { Trash2, Sparkles, FileInput } from 'lucide-react';
+import { useState } from 'react';
+import { Trash2, Edit2, Check, X, Sparkles, FileInput } from 'lucide-react';
 import type { Load } from '../types';
 import { formatCurrency, formatDate } from '../lib/calc';
 
 interface LoadTableProps {
   loads: Load[];
   onRemove: (id: string) => void;
+  onUpdate?: (id: string, updates: Partial<Load>) => void;
 }
 
-export function LoadTable({ loads, onRemove }: LoadTableProps) {
+export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<Partial<Load>>({});
+
+  const startEditing = (load: Load) => {
+    setEditingId(load.id);
+    setEditForm({ ...load });
+  };
+
+  const cancelEditing = () => {
+    setEditingId(null);
+    setEditForm({});
+  };
+
+  const saveEditing = (id: string) => {
+    if (onUpdate) {
+      onUpdate(id, editForm);
+    }
+    setEditingId(null);
+    setEditForm({});
+  };
+
   if (loads.length === 0) {
     return (
       <div className="text-center py-14 text-steel text-sm bg-lane/60 rounded-lg border border-dashed border-steel/20">
@@ -24,24 +47,118 @@ export function LoadTable({ loads, onRemove }: LoadTableProps) {
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="text-[11px] font-semibold uppercase tracking-wider text-steel bg-lane border-b border-gray-200">
-              <th className="px-5 py-3.5 text-left">Load Info</th>
-              <th className="px-5 py-3.5 text-left">Broker</th>
-              <th className="px-5 py-3.5 text-left">Pickup Date</th>
-              <th className="px-5 py-3.5 text-left">Route</th>
-              <th className="px-5 py-3.5 text-right">Gross Pay</th>
-              <th className="px-5 py-3.5 w-12"></th>
+              <th className="px-4 py-3.5 text-left">Load Info</th>
+              <th className="px-4 py-3.5 text-left">Broker</th>
+              <th className="px-4 py-3.5 text-left">Pickup Date</th>
+              <th className="px-4 py-3.5 text-left">Route</th>
+              <th className="px-4 py-3.5 text-right">Gross Pay</th>
+              <th className="px-4 py-3.5 text-right w-24">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {loads.map((load) => {
+              const isEditing = editingId === load.id;
               const isExtracted = load.source === 'extract';
               const route = load.originCity && load.destinationCity
                 ? `${load.originCity}, ${load.originState} → ${load.destinationCity}, ${load.destinationState}`
                 : '—';
 
+              if (isEditing) {
+                return (
+                  <tr key={load.id} className="bg-blue-50/50">
+                    <td className="px-3 py-2">
+                      <input
+                        type="text"
+                        value={editForm.loadNumber || ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, loadNumber: e.target.value }))}
+                        className="w-full bg-white border border-signal/40 rounded-lg px-2.5 py-1.5 text-xs text-ink font-mono focus:outline-none focus:ring-2 focus:ring-signal/30"
+                        placeholder="Load #"
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        type="text"
+                        value={editForm.brokerName || ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, brokerName: e.target.value }))}
+                        className="w-full bg-white border border-signal/40 rounded-lg px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-signal/30"
+                        placeholder="Broker Name"
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        type="date"
+                        value={editForm.pickupDate || ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, pickupDate: e.target.value }))}
+                        className="w-full bg-white border border-signal/40 rounded-lg px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-signal/30"
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="grid grid-cols-4 gap-1">
+                        <input
+                          type="text"
+                          placeholder="Orig City"
+                          value={editForm.originCity || ''}
+                          onChange={(e) => setEditForm(prev => ({ ...prev, originCity: e.target.value }))}
+                          className="bg-white border border-signal/40 rounded-lg px-2 py-1.5 text-[11px] text-ink focus:outline-none focus:ring-2 focus:ring-signal/30"
+                        />
+                        <input
+                          type="text"
+                          placeholder="ST"
+                          value={editForm.originState || ''}
+                          onChange={(e) => setEditForm(prev => ({ ...prev, originState: e.target.value.toUpperCase() }))}
+                          className="bg-white border border-signal/40 rounded-lg px-2 py-1.5 text-[11px] text-ink uppercase focus:outline-none focus:ring-2 focus:ring-signal/30"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Dest City"
+                          value={editForm.destinationCity || ''}
+                          onChange={(e) => setEditForm(prev => ({ ...prev, destinationCity: e.target.value }))}
+                          className="bg-white border border-signal/40 rounded-lg px-2 py-1.5 text-[11px] text-ink focus:outline-none focus:ring-2 focus:ring-signal/30"
+                        />
+                        <input
+                          type="text"
+                          placeholder="ST"
+                          value={editForm.destinationState || ''}
+                          onChange={(e) => setEditForm(prev => ({ ...prev, destinationState: e.target.value.toUpperCase() }))}
+                          className="bg-white border border-signal/40 rounded-lg px-2 py-1.5 text-[11px] text-ink uppercase focus:outline-none focus:ring-2 focus:ring-signal/30"
+                        />
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={editForm.grossAmount ?? ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, grossAmount: Number(e.target.value) || 0 }))}
+                        className="w-28 bg-white border border-signal/40 rounded-lg px-2.5 py-1.5 text-xs text-ink text-right font-mono font-bold focus:outline-none focus:ring-2 focus:ring-signal/30"
+                        placeholder="0.00"
+                      />
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          onClick={() => saveEditing(load.id)}
+                          className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-sm"
+                          title="Save Changes"
+                        >
+                          <Check size={14} />
+                        </button>
+                        <button
+                          onClick={cancelEditing}
+                          className="p-1.5 rounded-lg bg-gray-200 text-gray-700 hover:bg-gray-300 transition-colors"
+                          title="Cancel Editing"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              }
+
               return (
                 <tr key={load.id} className="hover:bg-blue-50/40 transition-colors duration-100">
-                  <td className="px-5 py-3.5">
+                  <td className="px-4 py-3.5">
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-semibold text-ink text-sm">
                         {load.loadNumber || '—'}
@@ -57,20 +174,31 @@ export function LoadTable({ loads, onRemove }: LoadTableProps) {
                       )}
                     </div>
                   </td>
-                  <td className="px-5 py-3.5 text-ink font-medium">{load.brokerName || '—'}</td>
-                  <td className="px-5 py-3.5 text-road text-sm">{formatDate(load.pickupDate)}</td>
-                  <td className="px-5 py-3.5 text-road text-sm">{route}</td>
-                  <td className="px-5 py-3.5 text-right font-mono font-semibold text-ink text-sm">
+                  <td className="px-4 py-3.5 text-ink font-medium">{load.brokerName || '—'}</td>
+                  <td className="px-4 py-3.5 text-road text-sm">{formatDate(load.pickupDate)}</td>
+                  <td className="px-4 py-3.5 text-road text-sm">{route}</td>
+                  <td className="px-4 py-3.5 text-right font-mono font-semibold text-ink text-sm">
                     {formatCurrency(load.grossAmount)}
                   </td>
-                  <td className="px-5 py-3.5 text-center">
-                    <button
-                      onClick={() => { if (confirm('Remove this load?')) onRemove(load.id); }}
-                      className="w-7 h-7 rounded flex items-center justify-center text-steel hover:text-red-600 hover:bg-red-50 transition-colors"
-                      title="Remove load"
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                  <td className="px-4 py-3.5 text-right">
+                    <div className="flex items-center justify-end gap-1">
+                      {onUpdate && (
+                        <button
+                          onClick={() => startEditing(load)}
+                          className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-signal hover:bg-blue-50 transition-colors"
+                          title="Edit load details"
+                        >
+                          <Edit2 size={13} />
+                        </button>
+                      )}
+                      <button
+                        onClick={() => { if (confirm('Remove this load?')) onRemove(load.id); }}
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-red-600 hover:bg-red-50 transition-colors"
+                        title="Remove load"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );
@@ -82,10 +210,110 @@ export function LoadTable({ loads, onRemove }: LoadTableProps) {
       {/* Mobile Card Layout */}
       <div className="md:hidden space-y-2.5">
         {loads.map((load) => {
+          const isEditing = editingId === load.id;
           const isExtracted = load.source === 'extract';
           const route = load.originCity && load.destinationCity
             ? `${load.originCity}, ${load.originState} → ${load.destinationCity}, ${load.destinationState}`
             : '—';
+
+          if (isEditing) {
+            return (
+              <div key={load.id} className="bg-blue-50/50 border border-signal/30 rounded-lg p-4 shadow-card space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-signal">Editing Load Details</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => saveEditing(load.id)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold flex items-center gap-1"
+                    >
+                      <Check size={12} /> Save
+                    </button>
+                    <button
+                      onClick={cancelEditing}
+                      className="px-2.5 py-1 rounded-lg bg-gray-200 text-gray-700 text-xs font-bold flex items-center gap-1"
+                    >
+                      <X size={12} /> Cancel
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2 text-xs">
+                  <div>
+                    <label className="block text-[10px] font-bold text-steel uppercase mb-0.5">Load #</label>
+                    <input
+                      type="text"
+                      value={editForm.loadNumber || ''}
+                      onChange={(e) => setEditForm(prev => ({ ...prev, loadNumber: e.target.value }))}
+                      className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs text-ink font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-steel uppercase mb-0.5">Broker Name</label>
+                    <input
+                      type="text"
+                      value={editForm.brokerName || ''}
+                      onChange={(e) => setEditForm(prev => ({ ...prev, brokerName: e.target.value }))}
+                      className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs text-ink"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-steel uppercase mb-0.5">Pickup Date</label>
+                      <input
+                        type="date"
+                        value={editForm.pickupDate || ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, pickupDate: e.target.value }))}
+                        className="w-full bg-white border border-gray-300 rounded-lg px-2 py-1.5 text-xs text-ink"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-steel uppercase mb-0.5">Gross Pay ($)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={editForm.grossAmount ?? ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, grossAmount: Number(e.target.value) || 0 }))}
+                        className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-ink"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-steel uppercase mb-0.5">Route (Origin → Destination)</label>
+                    <div className="grid grid-cols-4 gap-1">
+                      <input
+                        type="text"
+                        placeholder="Orig City"
+                        value={editForm.originCity || ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, originCity: e.target.value }))}
+                        className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-[11px]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="ST"
+                        value={editForm.originState || ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, originState: e.target.value.toUpperCase() }))}
+                        className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-[11px] uppercase"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Dest City"
+                        value={editForm.destinationCity || ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, destinationCity: e.target.value }))}
+                        className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-[11px]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="ST"
+                        value={editForm.destinationState || ''}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, destinationState: e.target.value.toUpperCase() }))}
+                        className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-[11px] uppercase"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          }
 
           return (
             <div key={load.id} className="bg-white border border-gray-200 rounded-lg p-4 shadow-card space-y-3">
@@ -104,12 +332,24 @@ export function LoadTable({ loads, onRemove }: LoadTableProps) {
                     </span>
                   )}
                 </div>
-                <button
-                  onClick={() => { if (confirm('Remove this load?')) onRemove(load.id); }}
-                  className="w-7 h-7 rounded flex items-center justify-center text-steel hover:text-red-600 hover:bg-red-50 transition-colors"
-                >
-                  <Trash2 size={13} />
-                </button>
+                <div className="flex items-center gap-1">
+                  {onUpdate && (
+                    <button
+                      onClick={() => startEditing(load)}
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-signal hover:bg-blue-50 transition-colors"
+                      title="Edit load"
+                    >
+                      <Edit2 size={13} />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => { if (confirm('Remove this load?')) onRemove(load.id); }}
+                    className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-red-600 hover:bg-red-50 transition-colors"
+                    title="Remove load"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-y-2 text-xs">

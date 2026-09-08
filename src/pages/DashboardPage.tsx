@@ -21,6 +21,7 @@ interface DashboardPageProps {
   onLoadExtracted: (load: Load) => void | Promise<void>;
   onManualLoad: (load: Omit<Load, 'id'>) => void | Promise<void>;
   onRemoveLoad: (id: string) => void;
+  onUpdateLoad?: (id: string, updates: Partial<Load>) => void;
   onClearLoads: () => void;
 }
 
@@ -34,6 +35,7 @@ export function DashboardPage({
   onLoadExtracted,
   onManualLoad,
   onRemoveLoad,
+  onUpdateLoad,
   onClearLoads,
 }: DashboardPageProps) {
   const { totalGrossRevenue, dispatchFee } = calcTotals(loads, company.dispatchPercentage);
@@ -268,7 +270,7 @@ export function DashboardPage({
           )}
         </div>
         <div className="p-5">
-          <LoadTable loads={loads} onRemove={onRemoveLoad} />
+          <LoadTable loads={loads} onRemove={onRemoveLoad} onUpdate={onUpdateLoad} />
         </div>
       </div>
 
