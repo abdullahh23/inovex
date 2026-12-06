@@ -1,6 +1,8 @@
 import { ExtractionResponse, ExtractionResultSchema } from '../shared/schema.js';
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODEL = 'gemini-flash-lite-latest';
+const TIMEOUT_MS = 45_000;
 
 const EXTRACTION_PROMPT = `You are a precise data extraction assistant for trucking dispatch.
 Analyze this rate confirmation document and extract the billing and dispatch details.
@@ -23,15 +25,34 @@ function mimeToGeminiPart(buffer: Buffer, mimeType: string) {
   };
 }
 
+async function requestGemini(
+  url: string,
+  body: Record<string, unknown>
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function extractWithGemini(
   fileBuffer: Buffer,
   mimeType: string,
-  apiKey: string
+  apiKey: string,
+  model?: string
 ): Promise<ExtractionResponse> {
-  console.log("MODEL:", GEMINI_MODEL);
-  console.log("KEY:", apiKey ? "****configured" : "NOT SET");
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+  const primaryModel = (model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim();
+  const modelsToTry = primaryModel === FALLBACK_GEMINI_MODEL
+    ? [primaryModel]
+    : [primaryModel, FALLBACK_GEMINI_MODEL];
 
   const body = {
     contents: [
@@ -96,15 +117,35 @@ export async function extractWithGemini(
     },
   };
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  let response: Response | null = null;
+  let lastErrorText = '';
+  let lastStatus = 0;
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gemini API error ${response.status}: ${errText}`);
+  for (const currentModel of modelsToTry) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${apiKey}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await requestGemini(url, body);
+      if (res.ok) {
+        response = res;
+        break;
+      }
+      lastStatus = res.status;
+      lastErrorText = await res.text();
+
+      // Retry transient rate limit / high-demand errors once before falling back
+      if ((res.status === 429 || res.status === 503) && attempt === 0) {
+        console.warn(`[Gemini] ${currentModel} returned ${res.status}, retrying briefly...`);
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        continue;
+      }
+      console.warn(`[Gemini] ${currentModel} failed (${res.status}), trying fallback if available`);
+      break;
+    }
+    if (response) break;
+  }
+
+  if (!response) {
+    throw new Error(`Gemini API error ${lastStatus}: ${lastErrorText}`);
   }
 
   const geminiResponse = await response.json() as {
@@ -146,8 +187,11 @@ export async function extractWithGemini(
         parsed.pickupDate = `${dashMDY[3]}-${dashMDY[1].padStart(2, '0')}-${dashMDY[2].padStart(2, '0')}`;
       }
     }
-    if (parsed.grossAmount) {
-      parsed.grossAmount = Math.max(0, Number(parsed.grossAmount) || 0);
+    if (parsed.grossAmount !== undefined) {
+      const numeric = typeof parsed.grossAmount === 'number'
+        ? parsed.grossAmount
+        : Number(String(parsed.grossAmount).replace(/[^0-9.-]/g, ''));
+      parsed.grossAmount = Math.max(0, Number.isFinite(numeric) ? numeric : 0);
     }
   }
 

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { createClient } from '@supabase/supabase-js';
 import 'dotenv/config';
 import { extractFromFile, validateFile } from './ai/extraction.js';
+import { extractWithGemini } from './gemini.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -355,14 +356,6 @@ app.post('/api/extract',
       return;
     }
 
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
-      res.status(500).json({ success: false, error: 'OpenRouter API key not configured on server' });
-      return;
-    }
-
-    const model = process.env.OPENROUTER_MODEL || 'openrouter/free';
-
     const mock = process.env.AI_MOCK === 'true';
     if (mock) {
       res.json({
@@ -381,8 +374,21 @@ app.post('/api/extract',
       return;
     }
 
-    console.log(`[Extract] Processing ${req.file.originalname} (${req.file.mimetype}, ${(req.file.size / 1024).toFixed(1)}KB)`);
-    const result = await extractFromFile(req.file.buffer, req.file.mimetype, apiKey, model);
+    const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
+    const openrouterApiKey = process.env.OPENROUTER_API_KEY?.trim();
+
+    if (!geminiApiKey && !openrouterApiKey) {
+      res.status(500).json({
+        success: false,
+        error: 'AI API key not configured on server (set GEMINI_API_KEY or OPENROUTER_API_KEY)',
+      });
+      return;
+    }
+
+    console.log(`[Extract] Processing ${req.file.originalname} (${req.file.mimetype}, ${(req.file.size / 1024).toFixed(1)}KB) via ${geminiApiKey ? 'Gemini' : 'OpenRouter'}`);
+    const result = geminiApiKey
+      ? await extractWithGemini(req.file.buffer, req.file.mimetype, geminiApiKey, process.env.GEMINI_MODEL)
+      : await extractFromFile(req.file.buffer, req.file.mimetype, openrouterApiKey!, process.env.OPENROUTER_MODEL || 'openrouter/free');
 
     // Increment upload count on successful extraction
     if (result.success && req.userId && SUPABASE_URL && SUPABASE_ANON_KEY) {
