@@ -528,9 +528,9 @@ export function DispatchersPage({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm border-collapse">
+            <table className="w-full text-sm border-collapse border border-gray-200 dark:border-gray-700">
               <thead>
-                <tr className="text-[11px] font-semibold uppercase tracking-wider text-steel bg-lane dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+                <tr className="text-[11px] font-semibold uppercase tracking-wider text-steel bg-lane dark:bg-gray-800 border-b-2 border-gray-300 dark:border-gray-700 divide-x divide-gray-200 dark:divide-gray-700">
                   <th className="px-3 py-3 text-center w-10">
                     <input
                       type="checkbox"
@@ -552,7 +552,7 @@ export function DispatchersPage({
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {visibleLoads.map(load => {
                   const isEditingRow = editingLoadId === load.id;
                   const { compPct, dispPct, companyFee, dispatcherPay } = getLoadMetrics(
@@ -565,7 +565,7 @@ export function DispatchersPage({
 
                   if (isEditingRow) {
                     return (
-                      <tr key={load.id} className="bg-blue-50/40 dark:bg-gray-800/60">
+                      <tr key={load.id} className="bg-blue-50/60 dark:bg-gray-800/60 divide-x divide-gray-200/80 dark:divide-gray-700">
                         <td className="px-3 py-2.5 text-center">
                           <input
                             type="checkbox"
@@ -705,7 +705,14 @@ export function DispatchersPage({
                   }
 
                   return (
-                    <tr key={load.id} className={`hover:bg-blue-50/30 dark:hover:bg-gray-800/40 transition-colors ${selectedLoadIds.has(load.id) ? 'bg-blue-50/40 dark:bg-blue-950/20' : ''}`}>
+                    <tr
+                      key={load.id}
+                      className={`divide-x divide-gray-200/70 dark:divide-gray-700/70 transition-colors border-l-4 ${
+                        load.dispatcherPaid
+                          ? 'bg-emerald-50/90 hover:bg-emerald-100/80 dark:bg-emerald-950/35 border-l-emerald-500'
+                          : 'bg-red-50/80 hover:bg-red-100/70 dark:bg-red-950/30 border-l-red-500'
+                      } ${selectedLoadIds.has(load.id) ? 'ring-2 ring-inset ring-signal/50' : ''}`}
+                    >
                       <td className="px-3 py-3 text-center">
                         <input
                           type="checkbox"
