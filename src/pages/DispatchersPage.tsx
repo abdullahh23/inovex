@@ -39,6 +39,7 @@ export function DispatchersPage({
   const [editingLoadId, setEditingLoadId] = useState<string | null>(null);
   const [editLoadForm, setEditLoadForm] = useState<Partial<Load>>({});
   const [deleteLoadTarget, setDeleteLoadTarget] = useState<Load | null>(null);
+  const [selectedLoadIds, setSelectedLoadIds] = useState<Set<string>>(new Set());
 
   const defaultCompanyPct = Number(company.dispatchPercentage) || 10;
 
@@ -163,6 +164,46 @@ export function DispatchersPage({
     }
     return { count: visibleLoads.length, gross, companyFee, dispatcherPay };
   }, [visibleLoads, defaultCompanyPct, dispatcherById]);
+
+  const selectedSummary = useMemo(() => {
+    let count = 0;
+    let gross = 0;
+    let dispatcherPay = 0;
+    for (const l of visibleLoads) {
+      if (!selectedLoadIds.has(l.id)) continue;
+      count += 1;
+      gross += Number(l.grossAmount) || 0;
+      dispatcherPay += getLoadMetrics(l).dispatcherPay;
+    }
+    return { count, gross, dispatcherPay };
+  }, [visibleLoads, selectedLoadIds, defaultCompanyPct, dispatcherById, driverById]);
+
+  const allVisibleSelected = visibleLoads.length > 0 && visibleLoads.every(l => selectedLoadIds.has(l.id));
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedLoadIds(new Set());
+    } else {
+      setSelectedLoadIds(new Set(visibleLoads.map(l => l.id)));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedLoadIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleBulkMarkPaid = async (paid: boolean) => {
+    const ids = [...selectedLoadIds];
+    for (const id of ids) {
+      await onUpdateLoad(id, { dispatcherPaid: paid });
+    }
+    setSelectedLoadIds(new Set());
+  };
 
   const handleLoadDispatcherPctChange = async (load: Load, rawVal: string) => {
     const pct = Math.max(0, Math.min(100, Number(rawVal) || 0));
@@ -439,6 +480,46 @@ export function DispatchersPage({
           </div>
         </div>
 
+        {selectedSummary.count > 0 && (
+          <div className="px-5 py-3 bg-blue-50/80 dark:bg-blue-950/30 border-b border-blue-200 dark:border-blue-900 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <span className="font-bold text-ink dark:text-gray-100">
+                {selectedSummary.count} load{selectedSummary.count !== 1 ? 's' : ''} selected
+              </span>
+              <span className="text-steel">
+                Gross Sum: <strong className="text-ink dark:text-gray-100">{formatCurrency(selectedSummary.gross)}</strong>
+              </span>
+              <span className="text-steel">
+                Dispatcher Pay Sum: <strong className="text-emerald-600">{formatCurrency(selectedSummary.dispatcherPay)}</strong>
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleBulkMarkPaid(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors"
+              >
+                <CheckCircle size={13} />
+                Mark Selected as Paid
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBulkMarkPaid(false)}
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-xs font-semibold text-steel hover:text-ink transition-colors"
+              >
+                Mark Unpaid
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedLoadIds(new Set())}
+                className="px-2.5 py-1.5 text-xs font-medium text-steel hover:text-ink"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+
         {visibleLoads.length === 0 ? (
           <div className="text-center py-12 text-steel text-sm">
             {showUnassigned
@@ -450,6 +531,15 @@ export function DispatchersPage({
             <table className="w-full text-sm border-collapse">
               <thead>
                 <tr className="text-[11px] font-semibold uppercase tracking-wider text-steel bg-lane dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+                  <th className="px-3 py-3 text-center w-10">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAll}
+                      title="Select all"
+                      className="rounded border-gray-300 text-signal focus:ring-signal cursor-pointer"
+                    />
+                  </th>
                   <th className="px-4 py-3 text-left">Load # / Date</th>
                   <th className="px-4 py-3 text-left">Dispatcher</th>
                   <th className="px-4 py-3 text-left">Driver</th>
@@ -458,6 +548,7 @@ export function DispatchersPage({
                   <th className="px-4 py-3 text-right">Co. Fee</th>
                   <th className="px-4 py-3 text-center">Disp. %</th>
                   <th className="px-4 py-3 text-right">Disp. Pay</th>
+                  <th className="px-4 py-3 text-center">Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
@@ -475,6 +566,14 @@ export function DispatchersPage({
                   if (isEditingRow) {
                     return (
                       <tr key={load.id} className="bg-blue-50/40 dark:bg-gray-800/60">
+                        <td className="px-3 py-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={selectedLoadIds.has(load.id)}
+                            onChange={() => toggleSelectOne(load.id)}
+                            className="rounded border-gray-300 text-signal focus:ring-signal cursor-pointer"
+                          />
+                        </td>
                         <td className="px-3 py-2.5 space-y-1">
                           <input
                             type="text"
@@ -572,6 +671,11 @@ export function DispatchersPage({
                         <td className="px-3 py-2.5 text-right font-bold text-emerald-600">
                           {formatCurrency(dispatcherPay)}
                         </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${load.dispatcherPaid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                            {load.dispatcherPaid ? 'Paid' : 'Unpaid'}
+                          </span>
+                        </td>
                         <td className="px-3 py-2.5 text-right">
                           <div className="flex items-center justify-end gap-1">
                             <button
@@ -601,7 +705,15 @@ export function DispatchersPage({
                   }
 
                   return (
-                    <tr key={load.id} className="hover:bg-blue-50/30 dark:hover:bg-gray-800/40 transition-colors">
+                    <tr key={load.id} className={`hover:bg-blue-50/30 dark:hover:bg-gray-800/40 transition-colors ${selectedLoadIds.has(load.id) ? 'bg-blue-50/40 dark:bg-blue-950/20' : ''}`}>
+                      <td className="px-3 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedLoadIds.has(load.id)}
+                          onChange={() => toggleSelectOne(load.id)}
+                          className="rounded border-gray-300 text-signal focus:ring-signal cursor-pointer"
+                        />
+                      </td>
                       <td className="px-4 py-3">
                         <div className="font-mono font-semibold text-ink dark:text-gray-100 text-xs">
                           #{load.loadNumber || '—'}
@@ -655,6 +767,20 @@ export function DispatchersPage({
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-emerald-600">
                         {formatCurrency(dispatcherPay)}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateLoad(load.id, { dispatcherPaid: !load.dispatcherPaid })}
+                          title="Click to toggle Paid / Unpaid"
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold transition-colors ${
+                            load.dispatcherPaid
+                              ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                              : 'bg-amber-100 text-amber-700 hover:bg-amber-200'
+                          }`}
+                        >
+                          {load.dispatcherPaid ? 'Paid' : 'Unpaid'}
+                        </button>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1">

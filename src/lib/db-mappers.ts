@@ -21,6 +21,7 @@ type LoadRow = {
   invoice_id?: string | null;
   sort_order?: number | null;
   saved_to_record?: boolean | null;
+  dispatcher_paid?: boolean | null;
 };
 
 export function rowToLoad(row: LoadRow): Load {
@@ -48,6 +49,7 @@ export function rowToLoad(row: LoadRow): Load {
     ...(row.invoice_id !== undefined ? { invoiceId: row.invoice_id } : {}),
     ...(row.sort_order !== null && row.sort_order !== undefined ? { sortOrder: Number(row.sort_order) } : {}),
     ...(row.saved_to_record !== null && row.saved_to_record !== undefined ? { savedToRecord: Boolean(row.saved_to_record) } : {}),
+    ...(row.dispatcher_paid !== null && row.dispatcher_paid !== undefined ? { dispatcherPaid: Boolean(row.dispatcher_paid) } : {}),
   };
 }
 
@@ -78,5 +80,6 @@ export function loadToRow(load: Load, userId: string, source: 'extract' | 'manua
     invoice_id: load.invoiceId ?? null,
     sort_order: load.sortOrder ?? null,
     saved_to_record: load.savedToRecord ?? false,
+    dispatcher_paid: load.dispatcherPaid ?? false,
   };
 }

@@ -15,6 +15,7 @@ type LoadAssignmentMeta = Pick<
   | 'invoiceId'
   | 'sortOrder'
   | 'savedToRecord'
+  | 'dispatcherPaid'
 >;
 
 function loadMetaStorageKey(userId: string) {
@@ -64,6 +65,7 @@ function mergeMeta(load: Load, metaMap: Record<string, LoadAssignmentMeta>): Loa
     invoiceId: load.invoiceId !== undefined ? load.invoiceId : local.invoiceId,
     sortOrder: load.sortOrder !== undefined ? load.sortOrder : local.sortOrder,
     savedToRecord: load.savedToRecord !== undefined ? load.savedToRecord : local.savedToRecord,
+    dispatcherPaid: load.dispatcherPaid !== undefined ? load.dispatcherPaid : local.dispatcherPaid,
   };
 }
 
@@ -153,6 +155,7 @@ export function useLoads() {
       invoiceId: null,
       sortOrder: nextSortOrder,
       savedToRecord: load.savedToRecord ?? false,
+      dispatcherPaid: load.dispatcherPaid ?? false,
     };
     writeLocalLoadMeta(user.id, data.id, meta);
 
@@ -207,6 +210,7 @@ export function useLoads() {
     if ('invoiceId' in updates) fullPatch.invoice_id = updates.invoiceId ?? null;
     if ('sortOrder' in updates) fullPatch.sort_order = updates.sortOrder ?? null;
     if ('savedToRecord' in updates) fullPatch.saved_to_record = updates.savedToRecord ?? false;
+    if ('dispatcherPaid' in updates) fullPatch.dispatcher_paid = updates.dispatcherPaid ?? false;
 
     let updatedRow: Record<string, unknown> | null = null;
     if (Object.keys(fullPatch).length > 0) {
@@ -247,6 +251,7 @@ export function useLoads() {
     if ('invoiceId' in updates) metaUpdate.invoiceId = updates.invoiceId;
     if ('sortOrder' in updates) metaUpdate.sortOrder = updates.sortOrder;
     if ('savedToRecord' in updates) metaUpdate.savedToRecord = updates.savedToRecord;
+    if ('dispatcherPaid' in updates) metaUpdate.dispatcherPaid = updates.dispatcherPaid;
 
     if (Object.keys(metaUpdate).length > 0) {
       writeLocalLoadMeta(user.id, id, metaUpdate);
