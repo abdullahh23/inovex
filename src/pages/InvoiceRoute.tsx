@@ -6,7 +6,7 @@ import { useAppLoads, useAppSettings } from '../contexts/DataContext';
 import { InvoicePage } from './InvoicePage';
 import { generateInvoiceNumber, getCurrentWeekLabel } from '../lib/calc';
 import { saveInvoice } from '../lib/invoices';
-import { downloadInvoicePDF } from '../lib/pdf';
+import { printInvoice, downloadInvoicePDF } from '../lib/pdf';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, DollarSign, X } from 'lucide-react';
 
@@ -16,21 +16,48 @@ export function InvoiceRoute() {
   const { company, carrier, savedCarriers, saveCompany, loadSavedCarrier } = useAppSettings();
   const [searchParams] = useSearchParams();
   const driverParam = searchParams.get('driver');
-  const [selectedDriverFilter, setSelectedDriverFilter] = useState<string>(driverParam || 'all');
+
+  // Resolve default driver ID cleanly so we never mix multiple drivers' loads by accident
+  const activeSavedDriver = useMemo(() => {
+    const list = savedCarriers ?? [];
+    if (driverParam) {
+      const byParam = list.find(d => d.id === driverParam);
+      if (byParam) return byParam;
+    }
+    if (carrier.carrierName) {
+      const byActive = list.find(
+        d => d.carrierName === carrier.carrierName && (d.mcNumber || '') === (carrier.mcNumber || '')
+      );
+      if (byActive) return byActive;
+    }
+    // Fallback to first driver that actually has open loads, else first saved driver
+    const withLoads = list.find(d =>
+      loads.some(l => l.driverId === d.id || (!l.driverId && l.driverName === d.carrierName))
+    );
+    return withLoads || list[0];
+  }, [driverParam, savedCarriers, carrier, loads]);
+
+  const [selectedDriverFilter, setSelectedDriverFilter] = useState<string>(
+    driverParam || activeSavedDriver?.id || 'all'
+  );
 
   useEffect(() => {
     if (driverParam) {
       setSelectedDriverFilter(driverParam);
+    } else if (
+      (!selectedDriverFilter || selectedDriverFilter === 'all') &&
+      activeSavedDriver?.id
+    ) {
+      setSelectedDriverFilter(activeSavedDriver.id);
     }
-  }, [driverParam]);
+  }, [driverParam, activeSavedDriver?.id]);
+
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [pendingSaveResolve, setPendingSaveResolve] = useState<((v: boolean) => void) | null>(null);
-  // Pending amount state
   const [pendingAmount, setPendingAmount] = useState<number>(0);
   const [showPendingModal, setShowPendingModal] = useState(false);
   const [pendingInput, setPendingInput] = useState('');
-  // After pending modal resolves, perform the actual save+print
   const [pendingModalResolve, setPendingModalResolve] = useState<((val: number) => void) | null>(null);
 
   const [invoiceNumber, setInvoiceNumber] = useState(() => generateInvoiceNumber());
@@ -45,18 +72,8 @@ export function InvoiceRoute() {
   });
   const weekLabel = useMemo(() => getCurrentWeekLabel(), []);
 
-  // Ask user to confirm save via in-app modal (no native confirm)
-  const askSaveConfirm = (): Promise<boolean> =>
-    new Promise(resolve => {
-      setPendingSaveResolve(() => resolve);
-      setShowSaveConfirm(true);
-    });
-
-  const handleSaveYes = () => { setShowSaveConfirm(false); pendingSaveResolve?.(true);  setPendingSaveResolve(null); };
-  const handleSaveNo  = () => { setShowSaveConfirm(false); pendingSaveResolve?.(false); setPendingSaveResolve(null); };
-
   const activeDriver = useMemo(() => {
-    if (selectedDriverFilter !== 'all') {
+    if (selectedDriverFilter && selectedDriverFilter !== 'all') {
       const found = (savedCarriers ?? []).find(d => d.id === selectedDriverFilter);
       if (found) {
         return {
@@ -85,45 +102,69 @@ export function InvoiceRoute() {
     [company, activeDriver.dispatchPercentage]
   );
 
+  // Strictly filter loads belonging to the selected driver (never bleed other drivers' loads into Bill To)
   const filteredLoads = useMemo(() => {
-    if (selectedDriverFilter === 'all') return loads;
+    if (selectedDriverFilter === 'all') {
+      if ((savedCarriers ?? []).length === 0 && activeDriver.carrierName) {
+        return loads.filter(l => !l.driverName || l.driverName === activeDriver.carrierName);
+      }
+      return loads;
+    }
     const target = (savedCarriers ?? []).find(d => d.id === selectedDriverFilter);
+    if (!target) return loads;
     return loads.filter(
-      l => l.driverId === selectedDriverFilter || (target && l.driverName === target.carrierName)
+      l => l.driverId === target.id || (!l.driverId && l.driverName === target.carrierName)
     );
-  }, [loads, selectedDriverFilter, savedCarriers]);
+  }, [loads, selectedDriverFilter, savedCarriers, activeDriver.carrierName]);
 
   const handleDriverFilterChange = async (driverId: string) => {
     setSelectedDriverFilter(driverId);
-    if (driverId !== 'all') {
+    if (driverId && driverId !== 'all') {
       await loadSavedCarrier(driverId);
     }
   };
 
-  // Ask user for pending amount, then save + print
-  const handlePrint = async () => {
-    // Show pending amount modal first
-    const pending = await new Promise<number>(resolve => {
-      setPendingInput('');
-      setPendingModalResolve(() => resolve);
-      setShowPendingModal(true);
+  const askSaveConfirm = (): Promise<boolean> =>
+    new Promise(resolve => {
+      setPendingSaveResolve(() => resolve);
+      setShowSaveConfirm(true);
     });
 
-    // flushSync forces React to immediately re-render InvoiceTemplate
-    // with the new pendingAmount BEFORE printInvoice() captures outerHTML.
-    // Without this, the print window shows $0 because React batches the update.
+  const handleSaveYes = () => { setShowSaveConfirm(false); pendingSaveResolve?.(true);  setPendingSaveResolve(null); };
+  const handleSaveNo  = () => { setShowSaveConfirm(false); pendingSaveResolve?.(false); setPendingSaveResolve(null); };
+
+  const handleExport = async (mode: 'pdf' | 'print') => {
+    // If user didn't already enter a pending amount in the toolbar, offer the modal
+    let resolvedPending = pendingAmount;
+    if (resolvedPending <= 0) {
+      resolvedPending = await new Promise<number>(resolve => {
+        setPendingInput('');
+        setPendingModalResolve(() => resolve);
+        setShowPendingModal(true);
+      });
+    }
+
     flushSync(() => {
-      setPendingAmount(pending);
+      setPendingAmount(resolvedPending);
     });
 
+    let savedInvoiceId: string | null = null;
     if (user && filteredLoads.length > 0) {
       const shouldSave = await askSaveConfirm();
       if (shouldSave) {
         setSaveStatus('saving');
         try {
-          const savedInv = await saveInvoice(user.id, filteredLoads, effectiveCompany, activeDriver, invoiceNumber, invoiceDate, weekLabel);
-          await markLoadsInvoiced(filteredLoads.map(l => l.id), savedInv.id);
-          setInvoiceNumber(generateInvoiceNumber());
+          const savedInv = await saveInvoice(
+            user.id,
+            filteredLoads,
+            effectiveCompany,
+            activeDriver,
+            invoiceNumber,
+            invoiceDate,
+            weekLabel,
+            resolvedPending
+          );
+          savedInvoiceId = savedInv.id;
           setSaveStatus('saved');
           setTimeout(() => setSaveStatus('idle'), 4000);
         } catch {
@@ -132,13 +173,23 @@ export function InvoiceRoute() {
         }
       }
     }
-    // Download PDF directly — no print dialog, no Windows Save popup.
-    // File saves automatically as INV-xxx.pdf to the Downloads folder.
-    downloadInvoicePDF(invoiceNumber);
+
+    // Export BEFORE clearing open loads from DOM so PDF/Print captures every load & pending balance
+    if (mode === 'pdf') {
+      await downloadInvoicePDF(invoiceNumber);
+    } else {
+      printInvoice(invoiceNumber);
+    }
+
+    if (savedInvoiceId) {
+      await markLoadsInvoiced(filteredLoads.map(l => l.id), savedInvoiceId);
+      setPendingAmount(0);
+      setInvoiceNumber(generateInvoiceNumber());
+    }
   };
 
   const handlePendingConfirm = () => {
-    const val = parseFloat(pendingInput) || 0;
+    const val = Math.max(0, parseFloat(pendingInput) || 0);
     setShowPendingModal(false);
     if (pendingModalResolve) pendingModalResolve(val);
     setPendingModalResolve(null);
@@ -168,9 +219,11 @@ export function InvoiceRoute() {
         dueDate={dueDate}
         onDueDateChange={setDueDate}
         weekLabel={weekLabel}
-        onPrint={handlePrint}
+        onPrint={() => handleExport('pdf')}
+        onPhysicalPrint={() => handleExport('print')}
         onTemplateChange={handleTemplateChange}
         pendingAmount={pendingAmount}
+        onPendingAmountChange={setPendingAmount}
       />
 
       {/* ── Save to History Confirmation Modal ── */}
@@ -199,12 +252,12 @@ export function InvoiceRoute() {
                   <button onClick={handleSaveNo}
                     className="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all hover:bg-white/10"
                     style={{ color: 'rgba(255,255,255,0.5)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                    Print Only
+                    Export Only
                   </button>
                   <button onClick={handleSaveYes}
                     className="flex-1 py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:opacity-90"
                     style={{ background: 'linear-gradient(135deg, #1d55b0, #2563eb)', boxShadow: '0 4px 16px rgba(29,85,176,0.4)' }}>
-                    Save & Print ✓
+                    Save &amp; Export ✓
                   </button>
                 </div>
               </div>
@@ -276,7 +329,7 @@ export function InvoiceRoute() {
                 {parseFloat(pendingInput) > 0 && (
                   <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.25)', color: '#fcd34d' }}>
                     <AlertCircle size={12} />
-                    ${parseFloat(pendingInput).toFixed(2)} will be added to the invoice subtotal
+                    ${parseFloat(pendingInput).toFixed(2)} will be added to the invoice total due
                   </div>
                 )}
               </div>

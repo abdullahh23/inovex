@@ -1,5 +1,4 @@
-import { Printer, LayoutTemplate, Download, CalendarClock, Truck } from 'lucide-react';
-import { printInvoice } from '../lib/pdf';
+import { Printer, LayoutTemplate, Download, CalendarClock, Truck, DollarSign } from 'lucide-react';
 import { InvoiceTemplate } from '../templates/InvoiceTemplate';
 import type { Load, CompanySettings, CarrierSettings, SavedCarrier } from '../types';
 
@@ -16,8 +15,10 @@ interface InvoicePageProps {
   onDueDateChange: (date: string) => void;
   weekLabel: string;
   onPrint: () => void;
+  onPhysicalPrint?: () => void;
   onTemplateChange?: (templateId: string) => void;
   pendingAmount?: number;
+  onPendingAmountChange?: (amount: number) => void;
 }
 
 export function InvoicePage({
@@ -25,7 +26,7 @@ export function InvoicePage({
   company,
   carrier,
   savedCarriers = [],
-  selectedDriverFilter = 'all',
+  selectedDriverFilter = '',
   onDriverFilterChange,
   invoiceNumber,
   invoiceDate,
@@ -33,8 +34,10 @@ export function InvoicePage({
   onDueDateChange,
   weekLabel,
   onPrint,
+  onPhysicalPrint,
   onTemplateChange,
   pendingAmount = 0,
+  onPendingAmountChange,
 }: InvoicePageProps) {
   const currentTemplate = company.templateId || 'classic';
 
@@ -45,19 +48,17 @@ export function InvoicePage({
     { id: 'teal', name: 'Emerald Steel' },
   ];
 
-
-
   return (
     <div className="space-y-6">
       {/* Action Toolbar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-4 rounded-lg shadow-card no-print">
         <div>
           <h1 className="text-xl font-bold text-ink">Invoice Statements</h1>
-          <p className="text-steel text-xs mt-0.5">Customize, preview, and export invoices.</p>
+          <p className="text-steel text-xs mt-0.5">Customize, preview, and export invoices per driver.</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Driver Selector (updates Bill To & filters driver loads) */}
+          {/* Driver Selector (strictly filters loads & fills Bill To) */}
           {savedCarriers.length > 0 && onDriverFilterChange && (
             <div className="flex items-center gap-2 bg-lane dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-lg">
               <Truck size={16} className="text-signal" />
@@ -66,12 +67,12 @@ export function InvoicePage({
                 onChange={e => onDriverFilterChange(e.target.value)}
                 className="bg-transparent text-xs font-semibold text-ink dark:text-gray-200 focus:outline-none cursor-pointer pr-2"
               >
-                <option value="all">Active Driver ({carrier.carrierName || 'Default'})</option>
                 {savedCarriers.map(d => (
                   <option key={d.id} value={d.id}>
-                    {d.carrierName}{d.mcNumber ? ` (${d.mcNumber})` : ''}
+                    {d.carrierName}{d.mcNumber ? ` (${d.mcNumber})` : ''} — {d.dispatchPercentage ?? 10}%
                   </option>
                 ))}
+                <option value="all">All Open Loads (Combined)</option>
               </select>
             </div>
           )}
@@ -92,6 +93,23 @@ export function InvoicePage({
             </select>
           </div>
 
+          {/* Pending Balance Input */}
+          {onPendingAmountChange && (
+            <div className="flex items-center gap-1.5 bg-lane dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-lg">
+              <DollarSign size={14} className="text-amber-600 shrink-0" />
+              <span className="text-[10px] font-semibold text-steel whitespace-nowrap">Pending:</span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="0.00"
+                value={pendingAmount > 0 ? pendingAmount : ''}
+                onChange={e => onPendingAmountChange(Math.max(0, parseFloat(e.target.value) || 0))}
+                className="w-20 bg-transparent text-xs font-semibold text-ink dark:text-gray-200 focus:outline-none"
+              />
+            </div>
+          )}
+
           {/* Due Date Picker */}
           <div className="flex items-center gap-2 bg-lane dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-lg">
             <CalendarClock size={16} className="text-signal shrink-0" />
@@ -104,7 +122,7 @@ export function InvoicePage({
             />
           </div>
 
-          {/* Save PDF — auto-downloads as INV-xxx.pdf, no dialog */}
+          {/* Save PDF — auto-downloads as INV-xxx.pdf */}
           <button
             onClick={onPrint}
             className="flex items-center gap-2 bg-signal text-white px-5 py-2.5 rounded-xl font-semibold hover:bg-signal/90 shadow-sm transition-colors text-xs"
@@ -113,10 +131,10 @@ export function InvoicePage({
             Save PDF
           </button>
 
-          {/* Physical Print — opens browser print dialog for actual printers */}
+          {/* Physical Print */}
           <button
-            onClick={() => printInvoice(invoiceNumber)}
-            title="Print to physical printer"
+            onClick={onPhysicalPrint || onPrint}
+            title="Save & print to physical printer"
             className="flex items-center gap-2 px-4 py-2.5 bg-ink text-white rounded-xl font-semibold text-xs hover:bg-road transition-all shadow-sm no-print"
           >
             <Printer size={15} /> Print

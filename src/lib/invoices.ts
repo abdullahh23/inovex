@@ -9,9 +9,13 @@ export async function saveInvoice(
   carrier: CarrierSettings,
   invoiceNumber: string,
   invoiceDate: string,
-  weekLabel: string
+  weekLabel: string,
+  pendingAmount = 0
 ) {
   const { totalGrossRevenue, dispatchFee } = calcTotals(loads, company.dispatchPercentage);
+  const safePending = Math.max(0, Number(pendingAmount) || 0);
+  const totalDue = +(dispatchFee + safePending).toFixed(2);
+  const companySnapshot = safePending > 0 ? { ...company, pendingAmount: safePending } : company;
 
   const { data: invoice, error } = await supabase
     .from('invoices')
@@ -22,8 +26,8 @@ export async function saveInvoice(
       week_label: weekLabel,
       dispatch_percentage: company.dispatchPercentage,
       total_gross_revenue: totalGrossRevenue,
-      dispatch_fee: dispatchFee,
-      company_snapshot: company,
+      dispatch_fee: totalDue,
+      company_snapshot: companySnapshot,
       carrier_snapshot: carrier,
       carrier_name: carrier.carrierName || '',
       status: 'unpaid',

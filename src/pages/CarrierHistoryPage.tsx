@@ -17,6 +17,7 @@ interface InvoiceRow {
   status: 'paid' | 'unpaid';
   carrier_name: string;
   carrier_snapshot: any;
+  company_snapshot?: any;
   created_at: string;
   invoice_loads: Array<{ id: string; load_number: string; broker_name: string; pickup_date: string; gross_amount: number; origin_city: string; origin_state: string; destination_city: string; destination_state: string }>;
 }
@@ -611,6 +612,7 @@ export function CarrierHistoryPage({ invoices, loading, onToggleStatus, onDelete
                       invoiceNumber={previewInvoice.invoice_number}
                       invoiceDate={previewInvoice.invoice_date}
                       weekLabel={(previewInvoice as any).week_label ?? ''}
+                      pendingAmount={Number((companySnap as any)?.pendingAmount) || 0}
                     />
                   </div>
                 </div>

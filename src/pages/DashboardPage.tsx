@@ -91,13 +91,17 @@ export function DashboardPage({
     company.dispatchPercentage ??
     10;
 
-  const { totalGrossRevenue, dispatchFee } = useMemo(() => {
+  const { totalGrossRevenue, dispatchFee, displayDispatchPct } = useMemo(() => {
     const gross = queueLoads.reduce((sum, l) => sum + (l.grossAmount || 0), 0);
     const fee = queueLoads.reduce((sum, l) => {
       const pct = l.companyDispatchPct ?? effectiveDispatchPct;
       return sum + (l.grossAmount || 0) * (pct / 100);
     }, 0);
-    return { totalGrossRevenue: gross, dispatchFee: fee };
+    const pct =
+      queueLoads.length > 0
+        ? queueLoads[0].companyDispatchPct ?? effectiveDispatchPct
+        : effectiveDispatchPct;
+    return { totalGrossRevenue: gross, dispatchFee: fee, displayDispatchPct: pct };
   }, [queueLoads, effectiveDispatchPct]);
 
   const loadInvoiceStats = useCallback(async () => {
@@ -257,36 +261,44 @@ export function DashboardPage({
     setTimeout(() => setSavedNotice(null), 3500);
   };
 
+  const resolveDriverForLoad = (load: Load) =>
+    savedCarriers.find(d => d.id === load.driverId) ||
+    savedCarriers.find(d => d.carrierName === load.driverName) ||
+    selectedDriverObj;
+
+  const resolveDispatcherForLoad = (load: Load) =>
+    savedDispatchers.find(d => d.id === load.dispatcherId) ||
+    savedDispatchers.find(d => d.name === load.dispatcherName) ||
+    selectedDispatcherObj;
+
+  const persistLoadAssignment = async (load: Load, markSavedToRecord: boolean) => {
+    const driver = resolveDriverForLoad(load);
+    const disp = resolveDispatcherForLoad(load);
+    if (onUpdateLoad) {
+      await onUpdateLoad(load.id, {
+        ...(driver
+          ? {
+              driverId: driver.id,
+              driverName: driver.carrierName,
+              companyDispatchPct: driver.dispatchPercentage ?? effectiveDispatchPct,
+            }
+          : {}),
+        ...(disp
+          ? {
+              dispatcherId: disp.id,
+              dispatcherName: disp.name,
+              dispatcherCommissionPct: disp.commissionPercentage,
+              companyDispatchPct: driver?.dispatchPercentage ?? load.companyDispatchPct ?? effectiveDispatchPct,
+            }
+          : {}),
+        ...(markSavedToRecord ? { savedToRecord: true } : {}),
+      });
+    }
+    return { driver, disp };
+  };
+
   const handleSaveLoadToRecord = async (load: Load) => {
-    if (!onUpdateLoad) return;
-    const driver =
-      savedCarriers.find(d => d.id === load.driverId) ||
-      savedCarriers.find(d => d.carrierName === load.driverName) ||
-      selectedDriverObj;
-    const disp =
-      savedDispatchers.find(d => d.id === load.dispatcherId) ||
-      savedDispatchers.find(d => d.name === load.dispatcherName) ||
-      selectedDispatcherObj;
-
-    await onUpdateLoad(load.id, {
-      ...(driver
-        ? {
-            driverId: driver.id,
-            driverName: driver.carrierName,
-            companyDispatchPct: driver.dispatchPercentage ?? effectiveDispatchPct,
-          }
-        : {}),
-      ...(disp
-        ? {
-            dispatcherId: disp.id,
-            dispatcherName: disp.name,
-            dispatcherCommissionPct: disp.commissionPercentage,
-            companyDispatchPct: driver?.dispatchPercentage ?? load.companyDispatchPct ?? effectiveDispatchPct,
-          }
-        : {}),
-      savedToRecord: true,
-    });
-
+    const { driver, disp } = await persistLoadAssignment(load, true);
     if (lastLoadId === load.id) setLastLoadId(null);
     setSavedNotice(
       `Load #${load.loadNumber || 'Load'} saved to ${driver ? `${driver.carrierName}'s table` : 'Drivers'}${disp ? ` & ${disp.name}'s record` : ''}!`
@@ -301,13 +313,24 @@ export function DashboardPage({
   };
 
   const handleDirectGenerateInvoice = async (load: Load) => {
-    const driver =
-      savedCarriers.find(d => d.id === load.driverId) ||
-      savedCarriers.find(d => d.carrierName === load.driverName) ||
-      selectedDriverObj;
+    const { driver } = await persistLoadAssignment(load, false);
     if (driver) {
       await onSelectDriver(driver.id);
       navigate(`/invoice?driver=${driver.id}`);
+    } else {
+      navigate('/invoice');
+    }
+  };
+
+  const handleHeaderGenerateInvoice = async () => {
+    for (const l of queueLoads) {
+      await persistLoadAssignment(l, false);
+    }
+    const firstQueueDriver = queueLoads.length > 0 ? resolveDriverForLoad(queueLoads[0]) : selectedDriverObj;
+    const targetDriver = firstQueueDriver || selectedDriverObj;
+    if (targetDriver) {
+      await onSelectDriver(targetDriver.id);
+      navigate(`/invoice?driver=${targetDriver.id}`);
     } else {
       navigate('/invoice');
     }
@@ -607,7 +630,7 @@ export function DashboardPage({
       <TotalsBar
         totalGrossRevenue={totalGrossRevenue}
         dispatchFee={dispatchFee}
-        dispatchPercentage={effectiveDispatchPct}
+        dispatchPercentage={displayDispatchPct}
         loadCount={queueLoads.length}
         totalPaid={totalPaid}
         totalUnpaid={totalUnpaid}
@@ -645,7 +668,7 @@ export function DashboardPage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate(selectedDriverId ? `/invoice?driver=${selectedDriverId}` : '/invoice')}
+                  onClick={handleHeaderGenerateInvoice}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-signal text-white text-xs font-semibold hover:bg-signal/90 transition-colors"
                 >
                   <FileText size={13} />
