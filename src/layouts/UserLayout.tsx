@@ -140,12 +140,12 @@ function UserLayoutInner() {
                     style={{ color: isActive ? '#7db8ff' : 'rgba(255,255,255,0.55)' }}
                   />
                   {!collapsed && <span className="flex-1 min-w-0 truncate">{item.label}</span>}
-                  {!collapsed && item.to === '/dashboard' && loads.length > 0 && (
+                  {!collapsed && item.to === '/dashboard' && loads.filter(l => !l.savedToRecord).length > 0 && (
                     <span
                       className="ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded"
                       style={{ background: 'rgba(29,85,176,0.6)', color: '#a5c8ff' }}
                     >
-                      {loads.length}
+                      {loads.filter(l => !l.savedToRecord).length}
                     </span>
                   )}
                 </>

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { CheckCircle, Plus, AlertTriangle, Shield, Clock, Truck, UserCheck, Save, FileText, ArrowRight } from 'lucide-react';
+import { CheckCircle, Plus, AlertTriangle, Shield, Clock, Truck, UserCheck, Save, FileText, ArrowRight, BookmarkCheck } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import { UploadZone } from '../components/UploadZone';
@@ -7,6 +7,7 @@ import { LoadTable } from '../components/LoadTable';
 import { TotalsBar } from '../components/TotalsBar';
 import { ManualLoadModal } from '../components/loads/ManualLoadModal';
 import { MotivationalSlider } from '../components/MotivationalSlider';
+import { ConfirmModal } from '../components/ConfirmModal';
 import type { Load, CompanySettings, CarrierSettings, SavedCarrier, Dispatcher } from '../types';
 import type { Profile } from '../lib/supabase';
 import { calcTotals } from '../lib/calc';
@@ -53,6 +54,7 @@ export function DashboardPage({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [totalPaid, setTotalPaid] = useState(0);
   const [totalUnpaid, setTotalUnpaid] = useState(0);
   const [selectedDispatcherId, setSelectedDispatcherId] = useState<string>('');
@@ -72,9 +74,12 @@ export function DashboardPage({
     }
   }, [activeDriver?.id]);
 
+  const queueLoads = useMemo(() => loads.filter(l => !l.savedToRecord), [loads]);
+  const savedRecordCount = useMemo(() => loads.filter(l => l.savedToRecord).length, [loads]);
+
   const targetLoad = useMemo(
-    () => (lastLoadId ? loads.find(l => l.id === lastLoadId) : undefined),
-    [lastLoadId, loads]
+    () => (lastLoadId ? queueLoads.find(l => l.id === lastLoadId) : undefined),
+    [lastLoadId, queueLoads]
   );
 
   const selectedDriverObj = savedCarriers.find(d => d.id === selectedDriverId);
@@ -87,13 +92,13 @@ export function DashboardPage({
     10;
 
   const { totalGrossRevenue, dispatchFee } = useMemo(() => {
-    const gross = loads.reduce((sum, l) => sum + (l.grossAmount || 0), 0);
-    const fee = loads.reduce((sum, l) => {
+    const gross = queueLoads.reduce((sum, l) => sum + (l.grossAmount || 0), 0);
+    const fee = queueLoads.reduce((sum, l) => {
       const pct = l.companyDispatchPct ?? effectiveDispatchPct;
       return sum + (l.grossAmount || 0) * (pct / 100);
     }, 0);
     return { totalGrossRevenue: gross, dispatchFee: fee };
-  }, [loads, effectiveDispatchPct]);
+  }, [queueLoads, effectiveDispatchPct]);
 
   const loadInvoiceStats = useCallback(async () => {
     if (!profile) return;
@@ -252,14 +257,73 @@ export function DashboardPage({
     setTimeout(() => setSavedNotice(null), 3500);
   };
 
+  const handleSaveLoadToRecord = async (load: Load) => {
+    if (!onUpdateLoad) return;
+    const driver =
+      savedCarriers.find(d => d.id === load.driverId) ||
+      savedCarriers.find(d => d.carrierName === load.driverName) ||
+      selectedDriverObj;
+    const disp =
+      savedDispatchers.find(d => d.id === load.dispatcherId) ||
+      savedDispatchers.find(d => d.name === load.dispatcherName) ||
+      selectedDispatcherObj;
+
+    await onUpdateLoad(load.id, {
+      ...(driver
+        ? {
+            driverId: driver.id,
+            driverName: driver.carrierName,
+            companyDispatchPct: driver.dispatchPercentage ?? effectiveDispatchPct,
+          }
+        : {}),
+      ...(disp
+        ? {
+            dispatcherId: disp.id,
+            dispatcherName: disp.name,
+            dispatcherCommissionPct: disp.commissionPercentage,
+            companyDispatchPct: driver?.dispatchPercentage ?? load.companyDispatchPct ?? effectiveDispatchPct,
+          }
+        : {}),
+      savedToRecord: true,
+    });
+
+    if (lastLoadId === load.id) setLastLoadId(null);
+    setSavedNotice(
+      `Load #${load.loadNumber || 'Load'} saved to ${driver ? `${driver.carrierName}'s table` : 'Drivers'}${disp ? ` & ${disp.name}'s record` : ''}!`
+    );
+    setTimeout(() => setSavedNotice(null), 4000);
+  };
+
+  const handleSaveAllToRecord = async () => {
+    for (const l of queueLoads) {
+      await handleSaveLoadToRecord(l);
+    }
+  };
+
+  const handleDirectGenerateInvoice = async (load: Load) => {
+    const driver =
+      savedCarriers.find(d => d.id === load.driverId) ||
+      savedCarriers.find(d => d.carrierName === load.driverName) ||
+      selectedDriverObj;
+    if (driver) {
+      await onSelectDriver(driver.id);
+      navigate(`/invoice?driver=${driver.id}`);
+    } else {
+      navigate('/invoice');
+    }
+  };
+
   const handleMove = async (id: string, dir: -1 | 1) => {
     if (!onReorderLoads) return;
-    const idx = loads.findIndex(l => l.id === id);
+    const idx = queueLoads.findIndex(l => l.id === id);
     const swapIdx = idx + dir;
-    if (idx < 0 || swapIdx < 0 || swapIdx >= loads.length) return;
-    const next = [...loads];
+    if (idx < 0 || swapIdx < 0 || swapIdx >= queueLoads.length) return;
+    const next = [...queueLoads];
     [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
-    await onReorderLoads(next.map(l => l.id));
+    const reorderedQueue = [...next];
+    const queueIdSet = new Set(queueLoads.map(l => l.id));
+    const mergedOrder = loads.map(l => (queueIdSet.has(l.id) ? reorderedQueue.shift()!.id : l.id));
+    await onReorderLoads(mergedOrder);
   };
 
   return (
@@ -544,7 +608,7 @@ export function DashboardPage({
         totalGrossRevenue={totalGrossRevenue}
         dispatchFee={dispatchFee}
         dispatchPercentage={effectiveDispatchPct}
-        loadCount={loads.length}
+        loadCount={queueLoads.length}
         totalPaid={totalPaid}
         totalUnpaid={totalUnpaid}
       />
@@ -552,15 +616,33 @@ export function DashboardPage({
       {/* ── Load Table ── */}
       <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg shadow-panel">
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-gray-100 dark:border-gray-800">
-          <h2 className="text-sm font-semibold text-ink dark:text-gray-100">
-            Open Loads Queue
-            <span className="ml-2 text-xs font-medium text-steel bg-lane px-2 py-0.5 rounded">
-              {loads.length}
-            </span>
-          </h2>
-          <div className="flex items-center gap-3">
-            {loads.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-sm font-semibold text-ink dark:text-gray-100">
+              Open Loads Queue
+              <span className="ml-2 text-xs font-medium text-steel bg-lane px-2 py-0.5 rounded">
+                {queueLoads.length}
+              </span>
+            </h2>
+            {savedRecordCount > 0 && (
+              <Link
+                to="/drivers"
+                className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full hover:bg-emerald-100 transition-colors"
+              >
+                {savedRecordCount} saved in Drivers &amp; Dispatchers →
+              </Link>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {queueLoads.length > 0 && (
               <>
+                <button
+                  type="button"
+                  onClick={handleSaveAllToRecord}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors"
+                >
+                  <BookmarkCheck size={13} />
+                  Save to Record
+                </button>
                 <button
                   type="button"
                   onClick={() => navigate(selectedDriverId ? `/invoice?driver=${selectedDriverId}` : '/invoice')}
@@ -571,8 +653,9 @@ export function DashboardPage({
                   <ArrowRight size={12} />
                 </button>
                 <button
-                  onClick={() => { if (confirm('Are you sure you want to delete all open uninvoiced loads?')) onClearLoads(); }}
-                  className="text-xs font-medium text-steel hover:text-red-600 transition-colors"
+                  type="button"
+                  onClick={() => setClearConfirmOpen(true)}
+                  className="text-xs font-medium text-steel hover:text-red-600 transition-colors ml-1"
                 >
                   Clear Log
                 </button>
@@ -582,7 +665,7 @@ export function DashboardPage({
         </div>
         <div className="p-5">
           <LoadTable
-            loads={loads}
+            loads={queueLoads}
             savedCarriers={savedCarriers}
             savedDispatchers={savedDispatchers}
             companyDispatchPct={company.dispatchPercentage}
@@ -590,9 +673,24 @@ export function DashboardPage({
             onUpdate={onUpdateLoad}
             onMoveUp={id => handleMove(id, -1)}
             onMoveDown={id => handleMove(id, 1)}
+            onSaveToRecord={handleSaveLoadToRecord}
+            onGenerateInvoice={handleDirectGenerateInvoice}
           />
         </div>
       </div>
+
+      {/* ── Clear Queue Confirmation Modal ── */}
+      <ConfirmModal
+        open={clearConfirmOpen}
+        title="Clear Open Loads Queue?"
+        message={`Are you sure you want to delete all ${queueLoads.length} load(s) currently in this queue? (Loads already saved to Driver & Dispatcher records will not be affected.)`}
+        confirmLabel="Yes, Clear Queue"
+        onConfirm={() => {
+          setClearConfirmOpen(false);
+          onClearLoads();
+        }}
+        onCancel={() => setClearConfirmOpen(false)}
+      />
 
       {/* ── Manual Entry Modal ── */}
       <ManualLoadModal

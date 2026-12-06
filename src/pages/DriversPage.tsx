@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import type { CarrierSettings, SavedCarrier, Dispatcher, Load } from '../types';
 import { formatCurrency } from '../lib/calc';
 import { LoadTable } from '../components/LoadTable';
+import { ConfirmModal } from '../components/ConfirmModal';
 
 interface DriversPageProps {
   carrier: CarrierSettings;
@@ -49,6 +50,7 @@ export function DriversPage({
   const [selectedDriverId, setSelectedDriverId] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [deleteDriverTarget, setDeleteDriverTarget] = useState<SavedCarrier | null>(null);
 
   // Auto-select active driver or first saved driver for viewing open loads
   useEffect(() => {
@@ -365,7 +367,7 @@ export function DriversPage({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onRemoveDriver(driver.id)}
+                        onClick={() => setDeleteDriverTarget(driver)}
                         title="Delete driver"
                         className="p-1.5 text-steel hover:text-red-600 rounded-md hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
                       >
@@ -468,6 +470,18 @@ export function DriversPage({
           </div>
         </section>
       )}
+
+      <ConfirmModal
+        open={Boolean(deleteDriverTarget)}
+        title="Delete Driver?"
+        message={`Are you sure you want to delete "${deleteDriverTarget?.carrierName || ''}" from your saved drivers?`}
+        confirmLabel="Yes, Delete Driver"
+        onConfirm={() => {
+          if (deleteDriverTarget) onRemoveDriver(deleteDriverTarget.id);
+          setDeleteDriverTarget(null);
+        }}
+        onCancel={() => setDeleteDriverTarget(null)}
+      />
     </div>
   );
 }

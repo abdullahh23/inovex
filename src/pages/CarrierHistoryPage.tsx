@@ -5,6 +5,7 @@ import { formatCurrency, formatDate } from '../lib/calc';
 import type { CarrierHistory, Load, CompanySettings, CarrierSettings } from '../types';
 import { InvoiceTemplate } from '../templates/InvoiceTemplate';
 import { printInvoice } from '../lib/pdf';
+import { ConfirmModal } from '../components/ConfirmModal';
 
 interface InvoiceRow {
   id: string;
@@ -45,6 +46,7 @@ export function CarrierHistoryPage({ invoices, loading, onToggleStatus, onDelete
   const [payInput, setPayInput] = useState('');
   // Record<invoiceId, pendingAmount> — so multiple invoices can each have a pending note
   const [pendingNotes, setPendingNotes] = useState<Record<string, number>>({});
+  const [deleteInvoiceId, setDeleteInvoiceId] = useState<string | null>(null);
 
   // Find the full invoice object from the invoices prop by ID
   const payModalInvoice = payModalId ? invoices.find(i => i.id === payModalId) ?? null : null;
@@ -212,8 +214,14 @@ export function CarrierHistoryPage({ invoices, loading, onToggleStatus, onDelete
   const totalPaid = carrierStats.reduce((s, c) => s + c.totalPaid, 0);
   const totalUnpaid = carrierStats.reduce((s, c) => s + c.totalUnpaid, 0);
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Delete this invoice? This will update all statistics.')) return;
+  const handleDelete = (id: string) => {
+    setDeleteInvoiceId(id);
+  };
+
+  const confirmDeleteInvoice = async () => {
+    if (!deleteInvoiceId) return;
+    const id = deleteInvoiceId;
+    setDeleteInvoiceId(null);
     await onDelete(id);
     onRefresh();
   };
@@ -729,6 +737,15 @@ export function CarrierHistoryPage({ invoices, loading, onToggleStatus, onDelete
           </motion.div>
         )}
       </AnimatePresence>
+
+      <ConfirmModal
+        open={Boolean(deleteInvoiceId)}
+        title="Delete Invoice?"
+        message="Are you sure you want to delete this invoice? It will be removed from Carrier History and its loads will return to open loads."
+        confirmLabel="Yes, Delete Invoice"
+        onConfirm={confirmDeleteInvoice}
+        onCancel={() => setDeleteInvoiceId(null)}
+      />
     </div>
   );
 }

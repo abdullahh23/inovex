@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Trash2, Edit2, Check, X, Sparkles, FileInput, Truck, UserCheck, ArrowUp, ArrowDown } from 'lucide-react';
+import { Trash2, Edit2, Check, X, Sparkles, FileInput, Truck, UserCheck, ArrowUp, ArrowDown, BookmarkCheck, FileText } from 'lucide-react';
 import type { Load, SavedCarrier, Dispatcher } from '../types';
 import { formatCurrency, formatDate } from '../lib/calc';
+import { ConfirmModal } from './ConfirmModal';
 
 interface LoadTableProps {
   loads: Load[];
@@ -12,6 +13,8 @@ interface LoadTableProps {
   onUpdate?: (id: string, updates: Partial<Load>) => void;
   onMoveUp?: (id: string) => void;
   onMoveDown?: (id: string) => void;
+  onSaveToRecord?: (load: Load) => void;
+  onGenerateInvoice?: (load: Load) => void;
 }
 
 export function LoadTable({
@@ -23,9 +26,12 @@ export function LoadTable({
   onUpdate,
   onMoveUp,
   onMoveDown,
+  onSaveToRecord,
+  onGenerateInvoice,
 }: LoadTableProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<Load>>({});
+  const [deleteTarget, setDeleteTarget] = useState<Load | null>(null);
 
   const startEditing = (load: Load) => {
     setEditingId(load.id);
@@ -282,6 +288,28 @@ export function LoadTable({
                           </button>
                         </>
                       )}
+                      {onSaveToRecord && (
+                        <button
+                          type="button"
+                          onClick={() => onSaveToRecord(load)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white text-[11px] font-semibold transition-colors whitespace-nowrap"
+                          title="Save to Driver & Dispatcher record"
+                        >
+                          <BookmarkCheck size={12} />
+                          Save to Record
+                        </button>
+                      )}
+                      {onGenerateInvoice && (
+                        <button
+                          type="button"
+                          onClick={() => onGenerateInvoice(load)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-signal border border-blue-200 hover:bg-signal hover:text-white text-[11px] font-semibold transition-colors whitespace-nowrap"
+                          title="Generate Invoice directly"
+                        >
+                          <FileText size={12} />
+                          Generate Invoice
+                        </button>
+                      )}
                       {onUpdate && (
                         <button
                           onClick={() => startEditing(load)}
@@ -292,7 +320,7 @@ export function LoadTable({
                         </button>
                       )}
                       <button
-                        onClick={() => { if (confirm('Remove this load?')) onRemove(load.id); }}
+                        onClick={() => setDeleteTarget(load)}
                         className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-red-600 hover:bg-red-50 transition-colors"
                         title="Remove load"
                       >
@@ -466,7 +494,7 @@ export function LoadTable({
                     </button>
                   )}
                   <button
-                    onClick={() => { if (confirm('Remove this load?')) onRemove(load.id); }}
+                    onClick={() => setDeleteTarget(load)}
                     className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-red-600 hover:bg-red-50 transition-colors"
                     title="Remove load"
                   >
@@ -508,10 +536,47 @@ export function LoadTable({
                   </div>
                 )}
               </div>
+
+              {(onSaveToRecord || onGenerateInvoice) && (
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
+                  {onSaveToRecord && (
+                    <button
+                      type="button"
+                      onClick={() => onSaveToRecord(load)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white text-xs font-semibold transition-colors"
+                    >
+                      <BookmarkCheck size={13} />
+                      Save to Record
+                    </button>
+                  )}
+                  {onGenerateInvoice && (
+                    <button
+                      type="button"
+                      onClick={() => onGenerateInvoice(load)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-signal border border-blue-200 hover:bg-signal hover:text-white text-xs font-semibold transition-colors"
+                    >
+                      <FileText size={13} />
+                      Generate Invoice
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
       </div>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Load?"
+        message={`Are you sure you want to delete Load #${deleteTarget?.loadNumber || 'this load'}? This will remove it from your records.`}
+        confirmLabel="Yes, Delete Load"
+        onConfirm={() => {
+          if (deleteTarget) onRemove(deleteTarget.id);
+          setDeleteTarget(null);
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </>
   );
 }

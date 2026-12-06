@@ -14,6 +14,7 @@ type LoadAssignmentMeta = Pick<
   | 'companyDispatchPct'
   | 'invoiceId'
   | 'sortOrder'
+  | 'savedToRecord'
 >;
 
 function loadMetaStorageKey(userId: string) {
@@ -62,6 +63,7 @@ function mergeMeta(load: Load, metaMap: Record<string, LoadAssignmentMeta>): Loa
     companyDispatchPct: load.companyDispatchPct ?? local.companyDispatchPct,
     invoiceId: load.invoiceId !== undefined ? load.invoiceId : local.invoiceId,
     sortOrder: load.sortOrder !== undefined ? load.sortOrder : local.sortOrder,
+    savedToRecord: load.savedToRecord !== undefined ? load.savedToRecord : local.savedToRecord,
   };
 }
 
@@ -150,6 +152,7 @@ export function useLoads() {
       companyDispatchPct: loadWithOrder.companyDispatchPct,
       invoiceId: null,
       sortOrder: nextSortOrder,
+      savedToRecord: load.savedToRecord ?? false,
     };
     writeLocalLoadMeta(user.id, data.id, meta);
 
@@ -203,6 +206,7 @@ export function useLoads() {
     if ('companyDispatchPct' in updates) fullPatch.company_dispatch_pct = updates.companyDispatchPct ?? null;
     if ('invoiceId' in updates) fullPatch.invoice_id = updates.invoiceId ?? null;
     if ('sortOrder' in updates) fullPatch.sort_order = updates.sortOrder ?? null;
+    if ('savedToRecord' in updates) fullPatch.saved_to_record = updates.savedToRecord ?? false;
 
     let updatedRow: Record<string, unknown> | null = null;
     if (Object.keys(fullPatch).length > 0) {
@@ -242,6 +246,7 @@ export function useLoads() {
     if ('companyDispatchPct' in updates) metaUpdate.companyDispatchPct = updates.companyDispatchPct;
     if ('invoiceId' in updates) metaUpdate.invoiceId = updates.invoiceId;
     if ('sortOrder' in updates) metaUpdate.sortOrder = updates.sortOrder;
+    if ('savedToRecord' in updates) metaUpdate.savedToRecord = updates.savedToRecord;
 
     if (Object.keys(metaUpdate).length > 0) {
       writeLocalLoadMeta(user.id, id, metaUpdate);
@@ -335,19 +340,19 @@ export function useLoads() {
 
   const clearLoads = useCallback(async () => {
     if (!user) return;
-    const openIds = loads.map(l => l.id);
-    if (openIds.length > 0) {
+    const queueIds = loads.filter(l => !l.savedToRecord).map(l => l.id);
+    if (queueIds.length > 0) {
       const { error } = await supabase
         .from('loads')
         .delete()
         .eq('user_id', user.id)
-        .in('id', openIds);
+        .in('id', queueIds);
       if (error) throw new Error(error.message);
-      for (const id of openIds) removeLocalLoadMeta(user.id, id);
-      const idSet = new Set(openIds);
+      for (const id of queueIds) removeLocalLoadMeta(user.id, id);
+      const idSet = new Set(queueIds);
       setAllLoads(prev => prev.filter(l => !idSet.has(l.id)));
+      setLoads(prev => prev.filter(l => !idSet.has(l.id)));
     }
-    setLoads([]);
   }, [user, loads]);
 
   return {

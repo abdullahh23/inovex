@@ -17,6 +17,7 @@ export interface Load {
   companyDispatchPct?: number;
   invoiceId?: string | null;
   sortOrder?: number;
+  savedToRecord?: boolean;
 }
 
 export interface CompanySettings {

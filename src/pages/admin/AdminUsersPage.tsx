@@ -14,6 +14,7 @@ import {
   type LicenseKeyRecord
 } from '../../lib/invoices';
 import { useAuth } from '../../contexts/AuthContext';
+import { ConfirmModal } from '../../components/ConfirmModal';
 import {
   AlertCircle, RefreshCw, Search, CheckCircle, XCircle, Edit3, Save, FileUp, PenLine, Trash2,
   Key, Plus, Copy, Check, ShieldAlert, Laptop, Users as UsersIcon, Clock
@@ -42,6 +43,7 @@ export function AdminUsersPage() {
   const [keyError, setKeyError] = useState<string | null>(null);
   const [keySearch, setKeySearch] = useState('');
   const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
+  const [deleteKeyId, setDeleteKeyId] = useState<string | null>(null);
   const [editingKeyLimitId, setEditingKeyLimitId] = useState<string | null>(null);
   const [keyLimitValues, setKeyLimitValues] = useState<Record<string, string>>({});
 
@@ -166,7 +168,14 @@ export function AdminUsersPage() {
     } catch (e) { setKeyError(e instanceof Error ? e.message : 'Failed to update key limit.'); }
   };
 
-  const handleDeleteKey = async (id: string) => {
+  const handleDeleteKey = (id: string) => {
+    setDeleteKeyId(id);
+  };
+
+  const confirmDeleteKey = async () => {
+    if (!deleteKeyId) return;
+    const id = deleteKeyId;
+    setDeleteKeyId(null);
     try {
       await deleteLicenseKey(id);
       loadKeys();
@@ -663,6 +672,15 @@ export function AdminUsersPage() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(deleteKeyId)}
+        title="Delete License Key?"
+        message="Are you sure you want to delete this license key? The customer will no longer be able to use it."
+        confirmLabel="Yes, Delete Key"
+        onConfirm={confirmDeleteKey}
+        onCancel={() => setDeleteKeyId(null)}
+      />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { UserCheck, Plus, Edit2, Trash2, CheckCircle, X, Percent, DollarSign, Truck, Package } from 'lucide-react';
 import type { Dispatcher, Load, CompanySettings, SavedCarrier } from '../types';
 import { calcDispatcherCommission, formatCurrency, formatDate } from '../lib/calc';
+import { ConfirmModal } from '../components/ConfirmModal';
 
 interface DispatchersPageProps {
   dispatchers: Dispatcher[];
@@ -32,6 +33,7 @@ export function DispatchersPage({
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [showUnassigned, setShowUnassigned] = useState(false);
+  const [deleteDispTarget, setDeleteDispTarget] = useState<Dispatcher | null>(null);
 
   const defaultCompanyPct = Number(company.dispatchPercentage) || 10;
 
@@ -354,10 +356,7 @@ export function DispatchersPage({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (selectedDispatcherId === disp.id) setSelectedDispatcherId('all');
-                        onRemoveDispatcher(disp.id);
-                      }}
+                      onClick={() => setDeleteDispTarget(disp)}
                       title="Remove dispatcher"
                       className="p-1.5 text-steel hover:text-red-600 rounded-md hover:bg-red-50"
                     >
@@ -527,6 +526,21 @@ export function DispatchersPage({
           </div>
         )}
       </section>
+
+      <ConfirmModal
+        open={Boolean(deleteDispTarget)}
+        title="Delete Dispatcher?"
+        message={`Are you sure you want to delete dispatcher "${deleteDispTarget?.name || ''}"? Their historical booked loads will remain in records.`}
+        confirmLabel="Yes, Delete Dispatcher"
+        onConfirm={() => {
+          if (deleteDispTarget) {
+            if (selectedDispatcherId === deleteDispTarget.id) setSelectedDispatcherId('all');
+            onRemoveDispatcher(deleteDispTarget.id);
+          }
+          setDeleteDispTarget(null);
+        }}
+        onCancel={() => setDeleteDispTarget(null)}
+      />
     </div>
   );
 }

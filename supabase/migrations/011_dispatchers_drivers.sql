@@ -11,7 +11,8 @@ ALTER TABLE public.loads
   ADD COLUMN IF NOT EXISTS dispatcher_commission_pct numeric,
   ADD COLUMN IF NOT EXISTS company_dispatch_pct numeric,
   ADD COLUMN IF NOT EXISTS invoice_id uuid REFERENCES public.invoices(id) ON DELETE SET NULL,
-  ADD COLUMN IF NOT EXISTS sort_order integer;
+  ADD COLUMN IF NOT EXISTS sort_order integer,
+  ADD COLUMN IF NOT EXISTS saved_to_record boolean DEFAULT false;
 
 CREATE INDEX IF NOT EXISTS loads_invoice_id_idx ON public.loads(invoice_id);
 CREATE INDEX IF NOT EXISTS loads_driver_id_idx ON public.loads(driver_id);
