@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { UserCheck, Plus, Edit2, Trash2, CheckCircle, X, Percent, DollarSign, Truck, Package } from 'lucide-react';
+import { UserCheck, Plus, Edit2, Trash2, CheckCircle, X, Percent, DollarSign, Truck, Package, Check } from 'lucide-react';
 import type { Dispatcher, Load, CompanySettings, SavedCarrier } from '../types';
 import { calcDispatcherCommission, formatCurrency, formatDate } from '../lib/calc';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -13,6 +13,7 @@ interface DispatchersPageProps {
   onUpdateDispatcher: (id: string, updates: Partial<Omit<Dispatcher, 'id'>>) => Promise<void>;
   onRemoveDispatcher: (id: string) => Promise<void>;
   onUpdateLoad: (id: string, updates: Partial<Load>) => Promise<void>;
+  onRemoveLoad: (id: string) => Promise<void>;
 }
 
 export function DispatchersPage({
@@ -24,6 +25,7 @@ export function DispatchersPage({
   onUpdateDispatcher,
   onRemoveDispatcher,
   onUpdateLoad,
+  onRemoveLoad,
 }: DispatchersPageProps) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -34,6 +36,9 @@ export function DispatchersPage({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [showUnassigned, setShowUnassigned] = useState(false);
   const [deleteDispTarget, setDeleteDispTarget] = useState<Dispatcher | null>(null);
+  const [editingLoadId, setEditingLoadId] = useState<string | null>(null);
+  const [editLoadForm, setEditLoadForm] = useState<Partial<Load>>({});
+  const [deleteLoadTarget, setDeleteLoadTarget] = useState<Load | null>(null);
 
   const defaultCompanyPct = Number(company.dispatchPercentage) || 10;
 
@@ -453,15 +458,148 @@ export function DispatchersPage({
                   <th className="px-4 py-3 text-right">Co. Fee</th>
                   <th className="px-4 py-3 text-center">Disp. %</th>
                   <th className="px-4 py-3 text-right">Disp. Pay</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                 {visibleLoads.map(load => {
-                  const { compPct, dispPct, companyFee, dispatcherPay } = getLoadMetrics(load);
+                  const isEditingRow = editingLoadId === load.id;
+                  const { compPct, dispPct, companyFee, dispatcherPay } = getLoadMetrics(
+                    isEditingRow ? { ...load, ...editLoadForm } : load
+                  );
                   const route =
                     load.originCity && load.destinationCity
                       ? `${load.originCity}, ${load.originState} → ${load.destinationCity}, ${load.destinationState}`
                       : '—';
+
+                  if (isEditingRow) {
+                    return (
+                      <tr key={load.id} className="bg-blue-50/40 dark:bg-gray-800/60">
+                        <td className="px-3 py-2.5 space-y-1">
+                          <input
+                            type="text"
+                            value={editLoadForm.loadNumber || ''}
+                            onChange={e => setEditLoadForm(p => ({ ...p, loadNumber: e.target.value }))}
+                            className="w-24 bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 text-xs font-mono"
+                            placeholder="Load #"
+                          />
+                          <input
+                            type="date"
+                            value={editLoadForm.pickupDate || ''}
+                            onChange={e => setEditLoadForm(p => ({ ...p, pickupDate: e.target.value }))}
+                            className="w-32 block bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 text-[11px]"
+                          />
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <select
+                            value={editLoadForm.dispatcherId || ''}
+                            onChange={e => {
+                              const d = dispatcherById.get(e.target.value);
+                              setEditLoadForm(p => ({
+                                ...p,
+                                dispatcherId: d?.id,
+                                dispatcherName: d?.name,
+                                dispatcherCommissionPct: d?.commissionPercentage ?? p.dispatcherCommissionPct,
+                              }));
+                            }}
+                            className="text-xs bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1"
+                          >
+                            <option value="">Unassigned</option>
+                            {dispatchers.map(d => (
+                              <option key={d.id} value={d.id}>{d.name} ({d.commissionPercentage}%)</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <select
+                            value={editLoadForm.driverId || ''}
+                            onChange={e => {
+                              const drv = driverById.get(e.target.value);
+                              setEditLoadForm(p => ({
+                                ...p,
+                                driverId: drv?.id,
+                                driverName: drv?.carrierName,
+                                companyDispatchPct: drv?.dispatchPercentage ?? p.companyDispatchPct,
+                              }));
+                            }}
+                            className="text-xs bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 max-w-[160px]"
+                          >
+                            <option value="">No Driver</option>
+                            {savedCarriers.map(c => (
+                              <option key={c.id} value={c.id}>{c.carrierName}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-3 py-2.5 space-y-1">
+                          <input
+                            type="text"
+                            value={editLoadForm.brokerName || ''}
+                            onChange={e => setEditLoadForm(p => ({ ...p, brokerName: e.target.value }))}
+                            className="w-full bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 text-xs"
+                            placeholder="Broker"
+                          />
+                          <div className="grid grid-cols-4 gap-1">
+                            <input type="text" placeholder="Orig" value={editLoadForm.originCity || ''} onChange={e => setEditLoadForm(p => ({ ...p, originCity: e.target.value }))} className="bg-white dark:bg-gray-900 border border-signal/40 rounded px-1.5 py-0.5 text-[10px]" />
+                            <input type="text" placeholder="ST" value={editLoadForm.originState || ''} onChange={e => setEditLoadForm(p => ({ ...p, originState: e.target.value.toUpperCase() }))} className="bg-white dark:bg-gray-900 border border-signal/40 rounded px-1.5 py-0.5 text-[10px] uppercase" />
+                            <input type="text" placeholder="Dest" value={editLoadForm.destinationCity || ''} onChange={e => setEditLoadForm(p => ({ ...p, destinationCity: e.target.value }))} className="bg-white dark:bg-gray-900 border border-signal/40 rounded px-1.5 py-0.5 text-[10px]" />
+                            <input type="text" placeholder="ST" value={editLoadForm.destinationState || ''} onChange={e => setEditLoadForm(p => ({ ...p, destinationState: e.target.value.toUpperCase() }))} className="bg-white dark:bg-gray-900 border border-signal/40 rounded px-1.5 py-0.5 text-[10px] uppercase" />
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={editLoadForm.grossAmount ?? 0}
+                            onChange={e => setEditLoadForm(p => ({ ...p, grossAmount: Number(e.target.value) || 0 }))}
+                            className="w-24 text-right bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 text-xs font-mono font-bold"
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 text-right text-xs text-steel">
+                          <div>{formatCurrency(companyFee)}</div>
+                          <div className="text-[10px]">({compPct}%)</div>
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.5"
+                            value={editLoadForm.dispatcherCommissionPct ?? dispPct}
+                            onChange={e => setEditLoadForm(p => ({ ...p, dispatcherCommissionPct: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))}
+                            className="w-16 text-center bg-white dark:bg-gray-900 border border-signal/40 rounded px-1.5 py-1 text-xs font-semibold"
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-bold text-emerald-600">
+                          {formatCurrency(dispatcherPay)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await onUpdateLoad(load.id, editLoadForm);
+                                setEditingLoadId(null);
+                                setEditLoadForm({});
+                              }}
+                              className="p-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700"
+                              title="Save load"
+                            >
+                              <Check size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setEditingLoadId(null); setEditLoadForm({}); }}
+                              className="p-1.5 rounded bg-gray-200 text-gray-700 hover:bg-gray-300"
+                              title="Cancel"
+                            >
+                              <X size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
+
                   return (
                     <tr key={load.id} className="hover:bg-blue-50/30 dark:hover:bg-gray-800/40 transition-colors">
                       <td className="px-4 py-3">
@@ -518,6 +656,29 @@ export function DispatchersPage({
                       <td className="px-4 py-3 text-right font-bold text-emerald-600">
                         {formatCurrency(dispatcherPay)}
                       </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingLoadId(load.id);
+                              setEditLoadForm({ ...load });
+                            }}
+                            title="Edit load details"
+                            className="p-1.5 text-steel hover:text-signal rounded-md hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-colors"
+                          >
+                            <Edit2 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteLoadTarget(load)}
+                            title="Delete load"
+                            className="p-1.5 text-steel hover:text-red-600 rounded-md hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -540,6 +701,18 @@ export function DispatchersPage({
           setDeleteDispTarget(null);
         }}
         onCancel={() => setDeleteDispTarget(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteLoadTarget)}
+        title="Delete Load Record?"
+        message={`Are you sure you want to permanently delete Load #${deleteLoadTarget?.loadNumber || 'this load'} from dispatcher & driver records?`}
+        confirmLabel="Yes, Delete Load"
+        onConfirm={async () => {
+          if (deleteLoadTarget) await onRemoveLoad(deleteLoadTarget.id);
+          setDeleteLoadTarget(null);
+        }}
+        onCancel={() => setDeleteLoadTarget(null)}
       />
     </div>
   );

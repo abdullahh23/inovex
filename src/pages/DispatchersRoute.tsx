@@ -2,7 +2,7 @@ import { useAppLoads, useAppSettings } from '../contexts/DataContext';
 import { DispatchersPage } from './DispatchersPage';
 
 export function DispatchersRoute() {
-  const { allLoads, updateLoad } = useAppLoads();
+  const { allLoads, updateLoad, removeLoad } = useAppLoads();
   const {
     company,
     savedCarriers,
@@ -22,6 +22,7 @@ export function DispatchersRoute() {
       onUpdateDispatcher={updateDispatcher}
       onRemoveDispatcher={removeDispatcher}
       onUpdateLoad={updateLoad}
+      onRemoveLoad={removeLoad}
     />
   );
 }
