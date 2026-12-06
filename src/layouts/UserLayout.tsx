@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Truck, LayoutDashboard, FileText, Settings, LogOut,
   Shield, Menu, X, ChevronLeft, ChevronRight,
-  Sun, Moon, History, MessageCircle, Phone, Mail, Headphones,
+  Sun, Moon, History, MessageCircle, Phone, Mail, Headphones, UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { DataProvider, useAppLoads } from '../contexts/DataContext';
@@ -54,6 +54,8 @@ function UserLayoutInner() {
 
   const navItems = [
     { to: '/dashboard',      label: 'Weekly Loads',       icon: LayoutDashboard },
+    { to: '/drivers',        label: 'Drivers',            icon: Truck },
+    { to: '/dispatchers',    label: 'Dispatchers',        icon: UserCheck },
     { to: '/invoice',        label: 'Invoice Statements', icon: FileText },
     { to: '/settings',       label: 'Company Settings',   icon: Settings },
     { to: '/carrier-history',label: 'Carrier History',    icon: History },

@@ -1,12 +1,15 @@
-import { Printer, LayoutTemplate, Download, CalendarClock } from 'lucide-react';
+import { Printer, LayoutTemplate, Download, CalendarClock, Truck } from 'lucide-react';
 import { printInvoice } from '../lib/pdf';
 import { InvoiceTemplate } from '../templates/InvoiceTemplate';
-import type { Load, CompanySettings, CarrierSettings } from '../types';
+import type { Load, CompanySettings, CarrierSettings, SavedCarrier } from '../types';
 
 interface InvoicePageProps {
   loads: Load[];
   company: CompanySettings;
   carrier: CarrierSettings;
+  savedCarriers?: SavedCarrier[];
+  selectedDriverFilter?: string;
+  onDriverFilterChange?: (driverId: string) => void;
   invoiceNumber: string;
   invoiceDate: string;
   dueDate: string;
@@ -21,6 +24,9 @@ export function InvoicePage({
   loads,
   company,
   carrier,
+  savedCarriers = [],
+  selectedDriverFilter = 'all',
+  onDriverFilterChange,
   invoiceNumber,
   invoiceDate,
   dueDate,
@@ -51,6 +57,25 @@ export function InvoicePage({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {/* Driver Selector (updates Bill To & filters driver loads) */}
+          {savedCarriers.length > 0 && onDriverFilterChange && (
+            <div className="flex items-center gap-2 bg-lane dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-lg">
+              <Truck size={16} className="text-signal" />
+              <select
+                value={selectedDriverFilter}
+                onChange={e => onDriverFilterChange(e.target.value)}
+                className="bg-transparent text-xs font-semibold text-ink dark:text-gray-200 focus:outline-none cursor-pointer pr-2"
+              >
+                <option value="all">Active Driver ({carrier.carrierName || 'Default'})</option>
+                {savedCarriers.map(d => (
+                  <option key={d.id} value={d.id}>
+                    {d.carrierName}{d.mcNumber ? ` (${d.mcNumber})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* Template Switcher */}
           <div className="flex items-center gap-2 bg-lane dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-lg">
             <LayoutTemplate size={16} className="text-signal" />

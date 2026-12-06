@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useAppLoads } from '../contexts/DataContext';
 import { CarrierHistoryPage } from './CarrierHistoryPage';
 import { fetchCarrierHistory, toggleInvoiceStatus, deleteInvoice } from '../lib/invoices';
 
 export function CarrierHistoryRoute() {
   const { user } = useAuth();
+  const { unmarkInvoiceLoads } = useAppLoads();
   const [invoices, setInvoices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -41,6 +43,7 @@ export function CarrierHistoryRoute() {
     setInvoices(prev => prev.filter(inv => inv.id !== invoiceId));
     try {
       await deleteInvoice(invoiceId);
+      await unmarkInvoiceLoads(invoiceId);
     } catch {
       // Restore on failure
       loadData();

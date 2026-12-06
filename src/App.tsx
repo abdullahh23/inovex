@@ -9,6 +9,8 @@ import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
 import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { DashboardRoute } from './pages/DashboardRoute';
+import { DriversRoute } from './pages/DriversRoute';
+import { DispatchersRoute } from './pages/DispatchersRoute';
 import { InvoiceRoute } from './pages/InvoiceRoute';
 import { SettingsRoute } from './pages/SettingsRoute';
 import { CarrierHistoryRoute } from './pages/CarrierHistoryRoute';
@@ -30,6 +32,8 @@ export function App() {
 
         <Route element={<ProtectedRoute><UserLayout /></ProtectedRoute>}>
           <Route path="/dashboard"       element={<DashboardRoute />} />
+          <Route path="/drivers"         element={<DriversRoute />} />
+          <Route path="/dispatchers"     element={<DispatchersRoute />} />
           <Route path="/invoice"         element={<InvoiceRoute />} />
           <Route path="/settings"        element={<SettingsRoute />} />
           <Route path="/carrier-history" element={<CarrierHistoryRoute />} />

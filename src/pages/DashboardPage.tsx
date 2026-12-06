@@ -1,27 +1,32 @@
-import { CheckCircle, Plus, AlertTriangle, Shield, Clock } from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { CheckCircle, Plus, AlertTriangle, Shield, Clock, Truck, UserCheck, Save, FileText, ArrowRight } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { Link, useNavigate } from 'react-router-dom';
 import { UploadZone } from '../components/UploadZone';
 import { LoadTable } from '../components/LoadTable';
 import { TotalsBar } from '../components/TotalsBar';
 import { ManualLoadModal } from '../components/loads/ManualLoadModal';
 import { MotivationalSlider } from '../components/MotivationalSlider';
-import type { Load, CompanySettings, CarrierSettings } from '../types';
+import type { Load, CompanySettings, CarrierSettings, SavedCarrier, Dispatcher } from '../types';
 import type { Profile } from '../lib/supabase';
 import { calcTotals } from '../lib/calc';
-import { useState, useEffect, useCallback } from 'react';
 import { fetchUserInvoices } from '../lib/invoices';
 
 interface DashboardPageProps {
   loads: Load[];
   company: CompanySettings;
   carrier: CarrierSettings;
+  savedCarriers: SavedCarrier[];
+  savedDispatchers: Dispatcher[];
   profile: Profile | null;
   canUploadFile: boolean;
   canAddManual: boolean;
-  onLoadExtracted: (load: Load) => void | Promise<void>;
-  onManualLoad: (load: Omit<Load, 'id'>) => void | Promise<void>;
+  onSelectDriver: (id: string) => void | Promise<void>;
+  onLoadExtracted: (load: Load) => Promise<Load | undefined> | void;
+  onManualLoad: (load: Omit<Load, 'id'>) => Promise<Load | undefined> | void;
   onRemoveLoad: (id: string) => void;
-  onUpdateLoad?: (id: string, updates: Partial<Load>) => void;
+  onUpdateLoad?: (id: string, updates: Partial<Load>) => void | Promise<void>;
+  onReorderLoads?: (orderedIds: string[]) => void | Promise<void>;
   onClearLoads: () => void;
 }
 
@@ -29,20 +34,66 @@ export function DashboardPage({
   loads,
   company,
   carrier,
+  savedCarriers,
+  savedDispatchers,
   profile,
   canUploadFile,
   canAddManual,
+  onSelectDriver,
   onLoadExtracted,
   onManualLoad,
   onRemoveLoad,
   onUpdateLoad,
+  onReorderLoads,
   onClearLoads,
 }: DashboardPageProps) {
-  const { totalGrossRevenue, dispatchFee } = calcTotals(loads, company.dispatchPercentage);
+  const navigate = useNavigate();
   const [lastAdded, setLastAdded] = useState<string | null>(null);
+  const [lastLoadId, setLastLoadId] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [totalPaid, setTotalPaid] = useState(0);
   const [totalUnpaid, setTotalUnpaid] = useState(0);
+  const [selectedDispatcherId, setSelectedDispatcherId] = useState<string>('');
+
+  const activeDriver = useMemo(() => {
+    if (!carrier.carrierName) return undefined;
+    return savedCarriers.find(
+      d => d.carrierName === carrier.carrierName && (d.mcNumber || '') === (carrier.mcNumber || '')
+    );
+  }, [savedCarriers, carrier]);
+
+  const [selectedDriverId, setSelectedDriverId] = useState<string>(activeDriver?.id || '');
+
+  useEffect(() => {
+    if (activeDriver?.id) {
+      setSelectedDriverId(activeDriver.id);
+    }
+  }, [activeDriver?.id]);
+
+  const targetLoad = useMemo(
+    () => (lastLoadId ? loads.find(l => l.id === lastLoadId) : undefined),
+    [lastLoadId, loads]
+  );
+
+  const selectedDriverObj = savedCarriers.find(d => d.id === selectedDriverId);
+  const selectedDispatcherObj = savedDispatchers.find(d => d.id === selectedDispatcherId);
+  const effectiveDispatchPct =
+    selectedDriverObj?.dispatchPercentage ??
+    activeDriver?.dispatchPercentage ??
+    carrier.dispatchPercentage ??
+    company.dispatchPercentage ??
+    10;
+
+  const { totalGrossRevenue, dispatchFee } = useMemo(() => {
+    const gross = loads.reduce((sum, l) => sum + (l.grossAmount || 0), 0);
+    const fee = loads.reduce((sum, l) => {
+      const pct = l.companyDispatchPct ?? effectiveDispatchPct;
+      return sum + (l.grossAmount || 0) * (pct / 100);
+    }, 0);
+    return { totalGrossRevenue: gross, dispatchFee: fee };
+  }, [loads, effectiveDispatchPct]);
 
   const loadInvoiceStats = useCallback(async () => {
     if (!profile) return;
@@ -81,20 +132,134 @@ export function DashboardPage({
   else if (isSuspended) manualDisabledMessage = 'Your account has been suspended. Contact admin.';
   else if (!canAddManual) manualDisabledMessage = `Manual load limit reached (${manualUsed}/${manualLimit}). Contact support on WhatsApp for more credits.`;
 
+  const enrichWithSelection = (base: Load): Load => ({
+    ...base,
+    ...(selectedDriverObj
+      ? {
+          driverId: selectedDriverObj.id,
+          driverName: selectedDriverObj.carrierName,
+          companyDispatchPct: selectedDriverObj.dispatchPercentage ?? effectiveDispatchPct,
+        }
+      : carrier.carrierName
+        ? { driverName: carrier.carrierName, companyDispatchPct: effectiveDispatchPct }
+        : { companyDispatchPct: effectiveDispatchPct }),
+    ...(selectedDispatcherObj
+      ? {
+          dispatcherId: selectedDispatcherObj.id,
+          dispatcherName: selectedDispatcherObj.name,
+          dispatcherCommissionPct: selectedDispatcherObj.commissionPercentage,
+        }
+      : {}),
+  });
+
   const handleExtracted = async (load: Load) => {
-    await onLoadExtracted(load);
-    setLastAdded(load.loadNumber || 'Load');
-    setTimeout(() => setLastAdded(null), 3000);
+    setActionError(null);
+    try {
+      const saved = await onLoadExtracted(enrichWithSelection(load));
+      if (saved?.id) setLastLoadId(saved.id);
+      setLastAdded(load.loadNumber || 'Load');
+      setTimeout(() => setLastAdded(null), 3500);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to save extracted load.');
+    }
   };
 
   const handleManual = async (data: Omit<Load, 'id'>) => {
     if (!canAddManual) {
-      alert(manualDisabledMessage || 'You cannot add manual loads at this time.');
-      return;
+      throw new Error(manualDisabledMessage || 'You cannot add manual loads at this time.');
     }
-    await onManualLoad(data);
+    setActionError(null);
+    const enriched: Omit<Load, 'id'> = {
+      ...data,
+      ...(!data.driverId && selectedDriverObj
+        ? {
+            driverId: selectedDriverObj.id,
+            driverName: selectedDriverObj.carrierName,
+            companyDispatchPct: selectedDriverObj.dispatchPercentage ?? effectiveDispatchPct,
+          }
+        : !data.driverName && carrier.carrierName
+          ? { driverName: carrier.carrierName, companyDispatchPct: effectiveDispatchPct }
+          : {}),
+      ...(!data.dispatcherId && selectedDispatcherObj
+        ? {
+            dispatcherId: selectedDispatcherObj.id,
+            dispatcherName: selectedDispatcherObj.name,
+            dispatcherCommissionPct: selectedDispatcherObj.commissionPercentage,
+            companyDispatchPct: data.companyDispatchPct ?? selectedDriverObj?.dispatchPercentage ?? effectiveDispatchPct,
+          }
+        : {}),
+    };
+    const saved = await onManualLoad(enriched);
+    if (saved?.id) setLastLoadId(saved.id);
     setLastAdded(data.loadNumber || 'Load');
-    setTimeout(() => setLastAdded(null), 3000);
+    setTimeout(() => setLastAdded(null), 3500);
+  };
+
+  const handlePickDriverBox = async (driver: SavedCarrier) => {
+    setSelectedDriverId(driver.id);
+    await onSelectDriver(driver.id);
+    if (targetLoad && onUpdateLoad) {
+      await onUpdateLoad(targetLoad.id, {
+        driverId: driver.id,
+        driverName: driver.carrierName,
+        companyDispatchPct: driver.dispatchPercentage ?? effectiveDispatchPct,
+      });
+    }
+  };
+
+  const handlePickDispatcherBox = async (disp: Dispatcher) => {
+    const isDeselect = selectedDispatcherId === disp.id && !targetLoad;
+    const nextId = isDeselect ? '' : disp.id;
+    setSelectedDispatcherId(nextId);
+    if (targetLoad && onUpdateLoad) {
+      await onUpdateLoad(targetLoad.id, {
+        dispatcherId: disp.id,
+        dispatcherName: disp.name,
+        dispatcherCommissionPct: disp.commissionPercentage,
+        companyDispatchPct: targetLoad.companyDispatchPct ?? selectedDriverObj?.dispatchPercentage ?? effectiveDispatchPct,
+      });
+    }
+  };
+
+  const handleConfirmSaveLoad = async () => {
+    if (!targetLoad || !onUpdateLoad) return;
+    const driver = savedCarriers.find(d => d.id === (targetLoad.driverId || selectedDriverId));
+    const disp = savedDispatchers.find(d => d.id === (targetLoad.dispatcherId || selectedDispatcherId));
+
+    await onUpdateLoad(targetLoad.id, {
+      ...(driver
+        ? {
+            driverId: driver.id,
+            driverName: driver.carrierName,
+            companyDispatchPct: driver.dispatchPercentage ?? effectiveDispatchPct,
+          }
+        : {}),
+      ...(disp
+        ? {
+            dispatcherId: disp.id,
+            dispatcherName: disp.name,
+            dispatcherCommissionPct: disp.commissionPercentage,
+            companyDispatchPct: driver?.dispatchPercentage ?? targetLoad.companyDispatchPct ?? effectiveDispatchPct,
+          }
+        : {}),
+    });
+
+    if (driver) await onSelectDriver(driver.id);
+    setSavedNotice(
+      `Load #${targetLoad.loadNumber || 'Load'} saved${driver ? ` to ${driver.carrierName}` : ''}${disp ? ` & ${disp.name}'s record` : ''}!`
+    );
+    setLastLoadId(null);
+    setTimeout(() => setSavedNotice(null), 3500);
+  };
+
+  const handleMove = async (id: string, dir: -1 | 1) => {
+    if (!onReorderLoads) return;
+    const idx = loads.findIndex(l => l.id === id);
+    const swapIdx = idx + dir;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= loads.length) return;
+    const next = [...loads];
+    [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+    await onReorderLoads(next.map(l => l.id));
   };
 
   return (
@@ -104,7 +269,7 @@ export function DashboardPage({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-1">
         <div>
           <h1 className="text-xl md:text-2xl font-bold text-ink tracking-tight">Weekly Loads</h1>
-          <p className="text-steel text-sm mt-0.5">Upload rate confirmations to auto-extract and add loads.</p>
+          <p className="text-steel text-sm mt-0.5">Upload rate confirmations to auto-extract and assign to drivers &amp; dispatchers.</p>
         </div>
       </div>
 
@@ -112,14 +277,22 @@ export function DashboardPage({
       {!company.companyName && (
         <div className="flex items-center gap-2.5 px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-xs font-medium">
           <AlertTriangle size={15} className="shrink-0 text-amber-600" />
-          <span>Complete your company settings before exporting invoices.</span>
+          <span>
+            Complete your{' '}
+            <Link to="/settings" className="underline font-semibold text-amber-900">company settings</Link>{' '}
+            before exporting invoices.
+          </span>
         </div>
       )}
 
-      {!carrier.carrierName && (
+      {!carrier.carrierName && savedCarriers.length === 0 && (
         <div className="flex items-center gap-2.5 px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-xs font-medium">
           <AlertTriangle size={15} className="shrink-0 text-amber-600" />
-          <span>Carrier information is not set. Go to Settings to add carrier details.</span>
+          <span>
+            No drivers added yet. Go to{' '}
+            <Link to="/drivers" className="underline font-semibold text-amber-900">Drivers</Link>{' '}
+            to add driver/carrier details for invoices.
+          </span>
         </div>
       )}
 
@@ -167,48 +340,31 @@ export function DashboardPage({
         </div>
       )}
 
-      {!isPending && !isSuspended && canUploadFile && fileLimit > 0 && (fileLimit - fileUsed) <= 5 && (
-        <div className="flex items-center gap-2.5 px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-xs font-medium">
-          <AlertTriangle size={15} className="shrink-0 text-amber-600" />
-          <span>
-            Only {fileLimit - fileUsed} file upload{(fileLimit - fileUsed) !== 1 ? 's' : ''} remaining.{' '}
-            <a href="https://wa.me/16023451572" target="_blank" rel="noopener noreferrer" className="text-signal font-semibold underline">
-              Contact support
-            </a>{' '}
-            for more credits.
-          </span>
+      {actionError && (
+        <div className="flex items-center gap-2.5 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-xs font-medium">
+          <AlertTriangle size={15} className="shrink-0 text-red-600" />
+          <span>{actionError}</span>
         </div>
       )}
 
-      {!isPending && !isSuspended && canAddManual && manualLimit > 0 && (manualLimit - manualUsed) <= 3 && (
-        <div className="flex items-center gap-2.5 px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-xs font-medium">
-          <AlertTriangle size={15} className="shrink-0 text-amber-600" />
-          <span>
-            Only {manualLimit - manualUsed} manual load{(manualLimit - manualUsed) !== 1 ? 's' : ''} remaining.{' '}
-            <a href="https://wa.me/16023451572" target="_blank" rel="noopener noreferrer" className="text-signal font-semibold underline">
-              Contact support
-            </a>{' '}
-            for more credits.
-          </span>
-        </div>
-      )}
-
-      {lastAdded && (
+      {(lastAdded || savedNotice) && (
         <motion.div
           initial={{ opacity: 0, y: -4 }}
           animate={{ opacity: 1, y: 0 }}
           className="flex items-center gap-2.5 px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-700 text-xs font-medium"
         >
           <CheckCircle size={15} className="shrink-0 text-emerald-600" />
-          <span>Load "{lastAdded}" added successfully.</span>
+          <span>
+            {savedNotice || `Load "${lastAdded}" extracted! Select Driver & Dispatcher below and click Save Load.`}
+          </span>
         </motion.div>
       )}
 
       {/* ── Upload Section ── */}
-      <div className="bg-white border border-gray-200 rounded-lg shadow-panel">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+      <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg shadow-panel">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100 dark:border-gray-800">
           <div>
-            <h2 className="text-sm font-semibold text-ink">Upload Rate Confirmation</h2>
+            <h2 className="text-sm font-semibold text-ink dark:text-gray-100">Upload Rate Confirmation</h2>
             <p className="text-xs text-steel mt-0.5">PDF, JPG, PNG, or WEBP — up to 20 MB</p>
           </div>
           <button
@@ -216,7 +372,7 @@ export function DashboardPage({
             disabled={!canAddManual}
             className={`flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-md border transition-colors ${
               canAddManual
-                ? 'text-signal bg-white border-signal/30 hover:bg-signal hover:text-white hover:border-signal'
+                ? 'text-signal bg-white dark:bg-gray-900 border-signal/30 hover:bg-signal hover:text-white hover:border-signal'
                 : 'text-steel/40 bg-gray-50 border-gray-200 cursor-not-allowed'
             }`}
             title={!canAddManual ? manualDisabledMessage : 'Add a load manually'}
@@ -224,10 +380,152 @@ export function DashboardPage({
             <Plus size={13} /> Manual Entry
           </button>
         </div>
-        <div className="p-5">
+
+        <div className="p-5 space-y-5">
           <UploadZone onLoadExtracted={handleExtracted} disabled={!canUploadFile} disabledMessage={fileDisabledMessage} />
+
+          {/* ── Quick-Select Driver & Dispatcher Cards ── */}
+          <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-lane/50 dark:bg-gray-800/30 p-4 sm:p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-ink dark:text-gray-100">
+                  {targetLoad
+                    ? `Assign Load #${targetLoad.loadNumber || 'Latest'} to Driver & Dispatcher`
+                    : 'Select Driver & Dispatcher'}
+                </h3>
+                <p className="text-xs text-steel mt-0.5">
+                  {targetLoad
+                    ? 'Click a driver and dispatcher card below, then click Save Load to record it in both tables.'
+                    : 'Pre-select a driver and dispatcher before uploading, or assign right after upload.'}
+                </p>
+              </div>
+              {targetLoad && (
+                <button
+                  type="button"
+                  onClick={handleConfirmSaveLoad}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-signal text-white text-xs font-bold hover:bg-signal/90 shadow-sm transition-all"
+                >
+                  <Save size={14} />
+                  Save Load
+                </button>
+              )}
+            </div>
+
+            {/* Saved Drivers Cards */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-steel">
+                  <Truck size={13} className="text-signal" /> Drivers (Auto-fills Driver Table &amp; Invoice)
+                </span>
+                <Link to="/drivers" className="text-xs font-semibold text-signal hover:underline">
+                  + Manage Drivers
+                </Link>
+              </div>
+              {savedCarriers.length === 0 ? (
+                <div className="bg-white dark:bg-gray-900 rounded-lg border border-dashed border-gray-200 dark:border-gray-700 p-4 text-xs text-steel">
+                  No saved drivers yet.{' '}
+                  <Link to="/drivers" className="text-signal font-semibold underline">Add a driver</Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                  {savedCarriers.map(driver => {
+                    const isSelected = targetLoad
+                      ? targetLoad.driverId === driver.id || (!targetLoad.driverId && targetLoad.driverName === driver.carrierName)
+                      : selectedDriverId === driver.id;
+                    return (
+                      <button
+                        key={driver.id}
+                        type="button"
+                        onClick={() => handlePickDriverBox(driver)}
+                        className={`group rounded-xl p-4 border text-left transition-all flex items-center justify-between gap-3 shadow-card ${
+                          isSelected
+                            ? 'bg-signal text-white border-signal ring-2 ring-signal/20'
+                            : 'bg-white dark:bg-gray-900 text-ink dark:text-gray-100 border-gray-200 dark:border-gray-700 hover:border-signal hover:shadow-card-hover'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${isSelected ? 'text-white/75' : 'text-steel'}`}>
+                            Driver • {driver.dispatchPercentage ?? company.dispatchPercentage ?? 10}%
+                          </div>
+                          <div className="text-sm font-bold truncate">{driver.carrierName}</div>
+                          {(driver.mcNumber || driver.truckNumber) && (
+                            <div className={`text-[11px] mt-0.5 truncate ${isSelected ? 'text-white/80' : 'text-steel'}`}>
+                              {[driver.mcNumber, driver.truckNumber].filter(Boolean).join(' • ')}
+                            </div>
+                          )}
+                        </div>
+                        <div
+                          className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                            isSelected ? 'bg-white/20 text-white' : 'bg-blue-50 text-signal group-hover:bg-blue-100'
+                          }`}
+                        >
+                          {isSelected ? <CheckCircle size={17} /> : <Truck size={17} />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Saved Dispatchers Cards */}
+            <div className="space-y-2.5 pt-3 border-t border-gray-200/80 dark:border-gray-700">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-steel">
+                  <UserCheck size={13} className="text-emerald-600" /> Dispatchers (Internal Record Only — Not on Invoice)
+                </span>
+                <Link to="/dispatchers" className="text-xs font-semibold text-signal hover:underline">
+                  + Manage Dispatchers
+                </Link>
+              </div>
+              {savedDispatchers.length === 0 ? (
+                <div className="bg-white dark:bg-gray-900 rounded-lg border border-dashed border-gray-200 dark:border-gray-700 p-4 text-xs text-steel">
+                  No dispatchers added yet.{' '}
+                  <Link to="/dispatchers" className="text-signal font-semibold underline">Add a dispatcher</Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                  {savedDispatchers.map(disp => {
+                    const isSelected = targetLoad
+                      ? targetLoad.dispatcherId === disp.id || (!targetLoad.dispatcherId && targetLoad.dispatcherName === disp.name)
+                      : selectedDispatcherId === disp.id;
+                    return (
+                      <button
+                        key={disp.id}
+                        type="button"
+                        onClick={() => handlePickDispatcherBox(disp)}
+                        className={`group rounded-xl p-4 border text-left transition-all flex items-center justify-between gap-3 shadow-card ${
+                          isSelected
+                            ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-500/20'
+                            : 'bg-white dark:bg-gray-900 text-ink dark:text-gray-100 border-gray-200 dark:border-gray-700 hover:border-emerald-500 hover:shadow-card-hover'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${isSelected ? 'text-white/75' : 'text-steel'}`}>
+                            Dispatcher
+                          </div>
+                          <div className="text-sm font-bold truncate">{disp.name}</div>
+                          <div className={`text-[11px] font-semibold mt-0.5 ${isSelected ? 'text-white/90' : 'text-emerald-600'}`}>
+                            {disp.commissionPercentage}% Commission
+                          </div>
+                        </div>
+                        <div
+                          className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                            isSelected ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-600 group-hover:bg-emerald-100'
+                          }`}
+                        >
+                          {isSelected ? <CheckCircle size={17} /> : <UserCheck size={17} />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
           {profile && profile.status === 'approved' && (
-            <div className="flex flex-col sm:flex-row justify-end gap-4 mt-3 text-[11px] font-medium text-steel border-t border-gray-100 pt-3">
+            <div className="flex flex-col sm:flex-row justify-end gap-4 mt-3 text-[11px] font-medium text-steel border-t border-gray-100 dark:border-gray-800 pt-3">
               <span className={fileLimit > 0 && (fileLimit - fileUsed) <= 5 ? 'text-amber-600 font-semibold' : ''}>
                 File Uploads: {fileUsed} / {fileLimit === 0 ? '∞' : fileLimit}
                 {fileLimit > 0 && <span className="text-steel/50 ml-1">({fileLimit - fileUsed} left)</span>}
@@ -245,37 +543,68 @@ export function DashboardPage({
       <TotalsBar
         totalGrossRevenue={totalGrossRevenue}
         dispatchFee={dispatchFee}
-        dispatchPercentage={company.dispatchPercentage}
+        dispatchPercentage={effectiveDispatchPct}
         loadCount={loads.length}
         totalPaid={totalPaid}
         totalUnpaid={totalUnpaid}
       />
 
       {/* ── Load Table ── */}
-      <div className="bg-white border border-gray-200 rounded-lg shadow-panel">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
-          <h2 className="text-sm font-semibold text-ink">
-            Weekly Load Log
+      <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg shadow-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-gray-100 dark:border-gray-800">
+          <h2 className="text-sm font-semibold text-ink dark:text-gray-100">
+            Open Loads Queue
             <span className="ml-2 text-xs font-medium text-steel bg-lane px-2 py-0.5 rounded">
               {loads.length}
             </span>
           </h2>
-          {loads.length > 0 && (
-            <button
-              onClick={() => { if (confirm('Are you sure you want to clear all active loads?')) onClearLoads(); }}
-              className="text-xs font-medium text-steel hover:text-red-600 transition-colors"
-            >
-              Clear Log
-            </button>
-          )}
+          <div className="flex items-center gap-3">
+            {loads.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate(selectedDriverId ? `/invoice?driver=${selectedDriverId}` : '/invoice')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-signal text-white text-xs font-semibold hover:bg-signal/90 transition-colors"
+                >
+                  <FileText size={13} />
+                  Generate Invoice
+                  <ArrowRight size={12} />
+                </button>
+                <button
+                  onClick={() => { if (confirm('Are you sure you want to delete all open uninvoiced loads?')) onClearLoads(); }}
+                  className="text-xs font-medium text-steel hover:text-red-600 transition-colors"
+                >
+                  Clear Log
+                </button>
+              </>
+            )}
+          </div>
         </div>
         <div className="p-5">
-          <LoadTable loads={loads} onRemove={onRemoveLoad} onUpdate={onUpdateLoad} />
+          <LoadTable
+            loads={loads}
+            savedCarriers={savedCarriers}
+            savedDispatchers={savedDispatchers}
+            companyDispatchPct={company.dispatchPercentage}
+            onRemove={onRemoveLoad}
+            onUpdate={onUpdateLoad}
+            onMoveUp={id => handleMove(id, -1)}
+            onMoveDown={id => handleMove(id, 1)}
+          />
         </div>
       </div>
 
       {/* ── Manual Entry Modal ── */}
-      <ManualLoadModal open={manualOpen} onClose={() => setManualOpen(false)} onSubmit={handleManual} />
+      <ManualLoadModal
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        onSubmit={handleManual}
+        savedCarriers={savedCarriers}
+        savedDispatchers={savedDispatchers}
+        defaultDriverId={selectedDriverId}
+        defaultDispatcherId={selectedDispatcherId}
+        companyDispatchPct={effectiveDispatchPct}
+      />
     </div>
   );
 }

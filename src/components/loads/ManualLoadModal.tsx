@@ -1,12 +1,17 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
-import type { Load } from '../../types';
+import type { Load, SavedCarrier, Dispatcher } from '../../types';
 
 interface ManualLoadModalProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: (load: Omit<Load, 'id'>) => void;
+  onSubmit: (load: Omit<Load, 'id'>) => Promise<unknown> | void;
+  savedCarriers?: SavedCarrier[];
+  savedDispatchers?: Dispatcher[];
+  defaultDriverId?: string;
+  defaultDispatcherId?: string;
+  companyDispatchPct?: number;
 }
 
 const empty = {
@@ -20,24 +25,65 @@ const empty = {
   destinationState: '',
 };
 
-export function ManualLoadModal({ open, onClose, onSubmit }: ManualLoadModalProps) {
+export function ManualLoadModal({
+  open,
+  onClose,
+  onSubmit,
+  savedCarriers = [],
+  savedDispatchers = [],
+  defaultDriverId = '',
+  defaultDispatcherId = '',
+  companyDispatchPct = 10,
+}: ManualLoadModalProps) {
   const [form, setForm] = useState(empty);
+  const [driverId, setDriverId] = useState(defaultDriverId);
+  const [dispatcherId, setDispatcherId] = useState(defaultDispatcherId);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setDriverId(defaultDriverId);
+      setDispatcherId(defaultDispatcherId);
+      setError(null);
+    }
+  }, [open, defaultDriverId, defaultDispatcherId]);
 
   const set = (k: keyof typeof empty) => (v: string) => {
     setForm(prev => ({ ...prev, [k]: k === 'grossAmount' ? Number(v) || 0 : v }));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.loadNumber.trim()) {
       setError('Load number is required.');
       return;
     }
-    onSubmit(form);
-    setForm(empty);
+    const driver = savedCarriers.find(d => d.id === driverId);
+    const dispatcher = savedDispatchers.find(d => d.id === dispatcherId);
+    const driverPct = driver?.dispatchPercentage ?? companyDispatchPct;
+    setSubmitting(true);
     setError(null);
-    onClose();
+    try {
+      await onSubmit({
+        ...form,
+        ...(driver ? { driverId: driver.id, driverName: driver.carrierName, companyDispatchPct: driverPct } : {}),
+        ...(dispatcher
+          ? {
+              dispatcherId: dispatcher.id,
+              dispatcherName: dispatcher.name,
+              dispatcherCommissionPct: dispatcher.commissionPercentage,
+              companyDispatchPct: driverPct,
+            }
+          : {}),
+      });
+      setForm(empty);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save load. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const field = (label: string, key: keyof typeof empty, type = 'text', placeholder = '') => (
@@ -65,7 +111,7 @@ export function ManualLoadModal({ open, onClose, onSubmit }: ManualLoadModalProp
             className="fixed inset-0 bg-slate-900 z-40"
             onClick={onClose}
           />
-          
+
           {/* Modal Card */}
           <motion.div
             initial={{ opacity: 0, scale: 0.95, y: 12 }}
@@ -84,7 +130,7 @@ export function ManualLoadModal({ open, onClose, onSubmit }: ManualLoadModalProp
             </button>
 
             <h2 className="text-lg font-bold text-ink">Manual Load Entry</h2>
-            <p className="text-steel text-xs mt-1 mb-6">Enter billing details to record the completed weekly load.</p>
+            <p className="text-steel text-xs mt-1 mb-5">Enter billing details to record the completed weekly load.</p>
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
@@ -96,6 +142,38 @@ export function ManualLoadModal({ open, onClose, onSubmit }: ManualLoadModalProp
                 {field('Origin State', 'originState', 'text', 'IL')}
                 {field('Destination City', 'destinationCity', 'text', 'Miami')}
                 {field('Destination State', 'destinationState', 'text', 'FL')}
+
+                {savedCarriers.length > 0 && (
+                  <div>
+                    <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">Driver</label>
+                    <select
+                      value={driverId}
+                      onChange={e => setDriverId(e.target.value)}
+                      className="w-full border border-steel/20 rounded-xl px-3 py-2.5 text-sm text-ink bg-white focus:outline-none focus:border-signal/70"
+                    >
+                      <option value="">Select Driver</option>
+                      {savedCarriers.map(d => (
+                        <option key={d.id} value={d.id}>{d.carrierName}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {savedDispatchers.length > 0 && (
+                  <div>
+                    <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">Dispatcher</label>
+                    <select
+                      value={dispatcherId}
+                      onChange={e => setDispatcherId(e.target.value)}
+                      className="w-full border border-steel/20 rounded-xl px-3 py-2.5 text-sm text-ink bg-white focus:outline-none focus:border-signal/70"
+                    >
+                      <option value="">Select Dispatcher</option>
+                      {savedDispatchers.map(d => (
+                        <option key={d.id} value={d.id}>{d.name} ({d.commissionPercentage}%)</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {error && (
@@ -114,9 +192,10 @@ export function ManualLoadModal({ open, onClose, onSubmit }: ManualLoadModalProp
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-signal text-white rounded-xl text-xs font-bold hover:bg-signal/90 shadow-sm transition-all"
+                  disabled={submitting}
+                  className="px-5 py-2.5 bg-signal text-white rounded-xl text-xs font-bold hover:bg-signal/90 disabled:opacity-50 shadow-sm transition-all"
                 >
-                  Add Load Item
+                  {submitting ? 'Saving...' : 'Add Load Item'}
                 </button>
               </div>
             </form>

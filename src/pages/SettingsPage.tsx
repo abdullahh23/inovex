@@ -1,17 +1,13 @@
 import { useState, useRef } from 'react';
-import { Save, CheckCircle, Building2, Truck, DollarSign, Wallet, Upload, X, Image, BookmarkPlus, Trash2 } from 'lucide-react';
-import type { CompanySettings, CarrierSettings, SavedCarrier } from '../types';
+import { Save, CheckCircle, Building2, DollarSign, Upload, X, Image } from 'lucide-react';
+import type { CompanySettings, CarrierSettings } from '../types';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 
 interface SettingsPageProps {
   company: CompanySettings;
   carrier: CarrierSettings;
-  savedCarriers: SavedCarrier[];
   onSave: (company: CompanySettings, carrier: CarrierSettings) => void | Promise<void>;
-  onAddCarrier: (carrier: CarrierSettings) => void | Promise<void>;
-  onRemoveCarrier: (id: string) => void | Promise<void>;
-  onLoadCarrier: (id: string) => void;
 }
 
 function Field({ label, value, onChange, type = 'text', placeholder = '' }: {
@@ -49,17 +45,16 @@ function TextArea({ label, value, onChange, placeholder = '' }: {
   );
 }
 
-export function SettingsPage({ company, carrier, savedCarriers, onSave, onAddCarrier, onRemoveCarrier, onLoadCarrier }: SettingsPageProps) {
+export function SettingsPage({ company, carrier, onSave }: SettingsPageProps) {
   const { user } = useAuth();
   const [comp, setComp] = useState<CompanySettings>(company);
-  const [carr, setCarr] = useState<CarrierSettings>(carrier);
   const [saved, setSaved] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const handleSave = async () => {
-    await onSave(comp, carr);
+    await onSave(comp, carrier);
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   };
@@ -88,21 +83,12 @@ export function SettingsPage({ company, carrier, savedCarriers, onSave, onAddCar
   const removeLogo = () => setComp(prev => ({ ...prev, companyLogo: '' }));
 
   const setC = (k: keyof CompanySettings) => (v: string) => setComp(prev => ({ ...prev, [k]: k === 'dispatchPercentage' ? Number(v) : v }));
-  const setK = (k: keyof CarrierSettings) => (v: string) => setCarr(prev => ({ ...prev, [k]: v }));
-
-  const handleSelectCarrier = (id: string) => {
-    onLoadCarrier(id);
-    const found = savedCarriers.find(c => c.id === id);
-    if (found) {
-      setCarr({ carrierName: found.carrierName, carrierAddress: found.carrierAddress, mcNumber: found.mcNumber, carrierPhone: found.carrierPhone });
-    }
-  };
 
   return (
     <div className="max-w-2xl mx-auto space-y-6 animate-fade-in">
       <div>
-        <h1 className="text-xl md:text-2xl font-bold text-ink tracking-tight">Settings</h1>
-        <p className="text-steel text-sm mt-0.5">Configure company info, carrier settings, and payment preferences.</p>
+        <h1 className="text-xl md:text-2xl font-bold text-ink tracking-tight">Company Settings</h1>
+        <p className="text-steel text-sm mt-0.5">Configure company branding, dispatch profile, and payment preferences.</p>
       </div>
 
       {/* Company Branding */}
@@ -164,62 +150,6 @@ export function SettingsPage({ company, carrier, savedCarriers, onSave, onAddCar
         </div>
       </section>
 
-      {/* Carrier Section */}
-      <section className="bg-white dark:bg-gray-900 rounded-lg shadow-panel border border-gray-200 dark:border-gray-800 p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amberline flex items-center justify-center border border-amber-100 dark:border-amber-900/40">
-              <Truck size={16} />
-            </div>
-            <h2 className="text-sm font-semibold text-ink">Carrier Information</h2>
-          </div>
-          {carr.carrierName && (
-            <button
-              onClick={() => onAddCarrier(carr)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold text-signal bg-signal/5 border border-signal/20 rounded-xl hover:bg-signal hover:text-white transition-all"
-            >
-              <BookmarkPlus size={12} /> Save Carrier
-            </button>
-          )}
-        </div>
-
-        {savedCarriers.length > 0 && (
-          <div>
-            <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">Quick Select Saved Carrier</label>
-            <div className="flex flex-wrap gap-2">
-              {savedCarriers.map(sc => (
-                <div key={sc.id} className="flex items-center gap-1">
-                  <button
-                    onClick={() => handleSelectCarrier(sc.id)}
-                    className="px-3 py-1.5 text-xs font-semibold bg-lane dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg hover:border-signal hover:text-signal text-ink dark:text-gray-200 transition-colors"
-                  >
-                    {sc.carrierName} {sc.mcNumber && `(${sc.mcNumber})`}
-                  </button>
-                  <button
-                    onClick={() => onRemoveCarrier(sc.id)}
-                    className="p-1 text-steel hover:text-red-500 transition-all"
-                    title="Remove saved carrier"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="sm:col-span-2">
-            <Field label="Carrier / Trucking Company" value={carr.carrierName} onChange={setK('carrierName')} placeholder="e.g. Swift Trucking LLC" />
-          </div>
-          <div className="sm:col-span-2">
-            <Field label="Address" value={carr.carrierAddress} onChange={setK('carrierAddress')} placeholder="Street, City, State ZIP" />
-          </div>
-          <Field label="MC Number" value={carr.mcNumber} onChange={setK('mcNumber')} placeholder="MC-123456" />
-          <Field label="Phone" value={carr.carrierPhone} onChange={setK('carrierPhone')} placeholder="(555) 987-6543" />
-        </div>
-      </section>
-
       {/* Payment */}
       <section className="bg-white dark:bg-gray-900 rounded-lg shadow-panel border border-gray-200 dark:border-gray-800 p-6 space-y-4">
         <div className="flex items-center gap-2.5 border-b border-gray-100 dark:border-gray-800 pb-3">
@@ -229,18 +159,15 @@ export function SettingsPage({ company, carrier, savedCarriers, onSave, onAddCar
           <h2 className="text-sm font-semibold text-ink dark:text-gray-200">Payment & Billing</h2>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Dispatch %" value={String(comp.dispatchPercentage)} onChange={v => setComp(p => ({ ...p, dispatchPercentage: Number(v) || 0 }))} type="number" placeholder="10" />
           <Field label="Zelle" value={comp.zelle} onChange={setC('zelle')} placeholder="zelle@email.com" />
           <Field label="Payoneer" value={comp.payoneer} onChange={setC('payoneer')} placeholder="payoneer@email.com" />
           <Field label="Cash App" value={comp.cashApp || ''} onChange={setC('cashApp')} placeholder="$cashtag" />
+          <Field label="Account Holder Name" value={comp.accountHolderName || ''} onChange={setC('accountHolderName')} placeholder="Full legal name on payment account" />
           <div className="sm:col-span-2">
             <TextArea label="Bank Information" value={comp.bankInformation} onChange={setC('bankInformation')} placeholder="Bank name, routing #, account #" />
           </div>
           <div className="sm:col-span-2">
             <TextArea label="Payment Instructions (legacy)" value={comp.paymentInstructions} onChange={setC('paymentInstructions')} placeholder="Additional payment notes..." />
-          </div>
-          <div className="sm:col-span-2">
-            <Field label="Account Holder Name" value={comp.accountHolderName || ''} onChange={setC('accountHolderName')} placeholder="Full legal name on payment account" />
           </div>
         </div>
       </section>

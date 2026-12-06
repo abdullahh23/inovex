@@ -9,6 +9,14 @@ export interface Load {
   destinationCity: string;
   destinationState: string;
   source?: 'extract' | 'manual';
+  driverId?: string;
+  driverName?: string;
+  dispatcherId?: string;
+  dispatcherName?: string;
+  dispatcherCommissionPct?: number;
+  companyDispatchPct?: number;
+  invoiceId?: string | null;
+  sortOrder?: number;
 }
 
 export interface CompanySettings {
@@ -33,6 +41,7 @@ export interface CarrierSettings {
   carrierAddress: string;
   mcNumber: string;
   carrierPhone: string;
+  dispatchPercentage?: number;
 }
 
 export interface SavedCarrier {
@@ -41,6 +50,17 @@ export interface SavedCarrier {
   carrierAddress: string;
   mcNumber: string;
   carrierPhone: string;
+  dispatchPercentage?: number;
+  driverName?: string;
+  truckNumber?: string;
+}
+
+export interface Dispatcher {
+  id: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  commissionPercentage: number;
 }
 
 export interface WeeklyInvoice {

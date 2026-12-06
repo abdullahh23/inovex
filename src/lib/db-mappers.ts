@@ -12,6 +12,14 @@ type LoadRow = {
   destination_city: string;
   destination_state: string;
   source: string;
+  driver_id?: string | null;
+  driver_name?: string | null;
+  dispatcher_id?: string | null;
+  dispatcher_name?: string | null;
+  dispatcher_commission_pct?: number | null;
+  company_dispatch_pct?: number | null;
+  invoice_id?: string | null;
+  sort_order?: number | null;
 };
 
 export function rowToLoad(row: LoadRow): Load {
@@ -26,10 +34,22 @@ export function rowToLoad(row: LoadRow): Load {
     destinationCity: row.destination_city,
     destinationState: row.destination_state,
     source: row.source as 'extract' | 'manual',
+    ...(row.driver_id ? { driverId: row.driver_id } : {}),
+    ...(row.driver_name ? { driverName: row.driver_name } : {}),
+    ...(row.dispatcher_id ? { dispatcherId: row.dispatcher_id } : {}),
+    ...(row.dispatcher_name ? { dispatcherName: row.dispatcher_name } : {}),
+    ...(row.dispatcher_commission_pct !== null && row.dispatcher_commission_pct !== undefined
+      ? { dispatcherCommissionPct: Number(row.dispatcher_commission_pct) }
+      : {}),
+    ...(row.company_dispatch_pct !== null && row.company_dispatch_pct !== undefined
+      ? { companyDispatchPct: Number(row.company_dispatch_pct) }
+      : {}),
+    ...(row.invoice_id !== undefined ? { invoiceId: row.invoice_id } : {}),
+    ...(row.sort_order !== null && row.sort_order !== undefined ? { sortOrder: Number(row.sort_order) } : {}),
   };
 }
 
-export function loadToRow(load: Load, userId: string, source: 'extract' | 'manual' = 'extract') {
+export function loadToBaseRow(load: Load, userId: string, source: 'extract' | 'manual' = 'extract') {
   return {
     user_id: userId,
     load_number: load.loadNumber,
@@ -41,5 +61,19 @@ export function loadToRow(load: Load, userId: string, source: 'extract' | 'manua
     destination_city: load.destinationCity,
     destination_state: load.destinationState,
     source,
+  };
+}
+
+export function loadToRow(load: Load, userId: string, source: 'extract' | 'manual' = 'extract') {
+  return {
+    ...loadToBaseRow(load, userId, source),
+    driver_id: load.driverId ?? null,
+    driver_name: load.driverName ?? null,
+    dispatcher_id: load.dispatcherId ?? null,
+    dispatcher_name: load.dispatcherName ?? null,
+    dispatcher_commission_pct: load.dispatcherCommissionPct ?? null,
+    company_dispatch_pct: load.companyDispatchPct ?? null,
+    invoice_id: load.invoiceId ?? null,
+    sort_order: load.sortOrder ?? null,
   };
 }

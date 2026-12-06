@@ -6,6 +6,23 @@ export function calcTotals(loads: Load[], dispatchPercentage: number) {
   return { totalGrossRevenue, dispatchFee };
 }
 
+/**
+ * Calculate company dispatch fee and the dispatcher's commission cut for a load.
+ * Example: $1,000 gross * 10% company fee = $100; 20% dispatcher cut = $20.
+ */
+export function calcDispatcherCommission(
+  grossAmount: number,
+  companyDispatchPct: number,
+  dispatcherCommissionPct: number
+) {
+  const safeGross = Math.max(0, Number(grossAmount) || 0);
+  const safeCompanyPct = Math.max(0, Number(companyDispatchPct) || 0);
+  const safeDispatcherPct = Math.max(0, Number(dispatcherCommissionPct) || 0);
+  const companyFee = +(safeGross * (safeCompanyPct / 100)).toFixed(2);
+  const dispatcherPay = +(companyFee * (safeDispatcherPct / 100)).toFixed(2);
+  return { companyFee, dispatcherPay };
+}
+
 export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('en-US', {
     style: 'currency',

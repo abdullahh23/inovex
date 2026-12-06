@@ -1,18 +1,28 @@
-import { useMemo, useState, useCallback } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { flushSync } from 'react-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppLoads, useAppSettings } from '../contexts/DataContext';
 import { InvoicePage } from './InvoicePage';
 import { generateInvoiceNumber, getCurrentWeekLabel } from '../lib/calc';
 import { saveInvoice } from '../lib/invoices';
-import { printInvoice, downloadInvoicePDF } from '../lib/pdf';
+import { downloadInvoicePDF } from '../lib/pdf';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, DollarSign, X } from 'lucide-react';
 
 export function InvoiceRoute() {
   const { user } = useAuth();
-  const { loads } = useAppLoads();
-  const { company, carrier, saveCompany } = useAppSettings();
+  const { loads, markLoadsInvoiced } = useAppLoads();
+  const { company, carrier, savedCarriers, saveCompany, loadSavedCarrier } = useAppSettings();
+  const [searchParams] = useSearchParams();
+  const driverParam = searchParams.get('driver');
+  const [selectedDriverFilter, setSelectedDriverFilter] = useState<string>(driverParam || 'all');
+
+  useEffect(() => {
+    if (driverParam) {
+      setSelectedDriverFilter(driverParam);
+    }
+  }, [driverParam]);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [pendingSaveResolve, setPendingSaveResolve] = useState<((v: boolean) => void) | null>(null);
@@ -23,7 +33,7 @@ export function InvoiceRoute() {
   // After pending modal resolves, perform the actual save+print
   const [pendingModalResolve, setPendingModalResolve] = useState<((val: number) => void) | null>(null);
 
-  const invoiceNumber = useMemo(() => generateInvoiceNumber(), []);
+  const [invoiceNumber, setInvoiceNumber] = useState(() => generateInvoiceNumber());
   const invoiceDate = useMemo(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -45,6 +55,51 @@ export function InvoiceRoute() {
   const handleSaveYes = () => { setShowSaveConfirm(false); pendingSaveResolve?.(true);  setPendingSaveResolve(null); };
   const handleSaveNo  = () => { setShowSaveConfirm(false); pendingSaveResolve?.(false); setPendingSaveResolve(null); };
 
+  const activeDriver = useMemo(() => {
+    if (selectedDriverFilter !== 'all') {
+      const found = (savedCarriers ?? []).find(d => d.id === selectedDriverFilter);
+      if (found) {
+        return {
+          carrierName: found.carrierName,
+          carrierAddress: found.carrierAddress,
+          mcNumber: found.mcNumber,
+          carrierPhone: found.carrierPhone,
+          dispatchPercentage: found.dispatchPercentage ?? company.dispatchPercentage ?? 10,
+        };
+      }
+    }
+    const matchingSaved = (savedCarriers ?? []).find(
+      d => carrier.carrierName && d.carrierName === carrier.carrierName && (d.mcNumber || '') === (carrier.mcNumber || '')
+    );
+    return {
+      ...carrier,
+      dispatchPercentage: matchingSaved?.dispatchPercentage ?? carrier.dispatchPercentage ?? company.dispatchPercentage ?? 10,
+    };
+  }, [selectedDriverFilter, savedCarriers, carrier, company.dispatchPercentage]);
+
+  const effectiveCompany = useMemo(
+    () => ({
+      ...company,
+      dispatchPercentage: activeDriver.dispatchPercentage ?? company.dispatchPercentage ?? 10,
+    }),
+    [company, activeDriver.dispatchPercentage]
+  );
+
+  const filteredLoads = useMemo(() => {
+    if (selectedDriverFilter === 'all') return loads;
+    const target = (savedCarriers ?? []).find(d => d.id === selectedDriverFilter);
+    return loads.filter(
+      l => l.driverId === selectedDriverFilter || (target && l.driverName === target.carrierName)
+    );
+  }, [loads, selectedDriverFilter, savedCarriers]);
+
+  const handleDriverFilterChange = async (driverId: string) => {
+    setSelectedDriverFilter(driverId);
+    if (driverId !== 'all') {
+      await loadSavedCarrier(driverId);
+    }
+  };
+
   // Ask user for pending amount, then save + print
   const handlePrint = async () => {
     // Show pending amount modal first
@@ -61,12 +116,14 @@ export function InvoiceRoute() {
       setPendingAmount(pending);
     });
 
-    if (user && loads.length > 0) {
+    if (user && filteredLoads.length > 0) {
       const shouldSave = await askSaveConfirm();
       if (shouldSave) {
         setSaveStatus('saving');
         try {
-          await saveInvoice(user.id, loads, company, carrier, invoiceNumber, invoiceDate, weekLabel);
+          const savedInv = await saveInvoice(user.id, filteredLoads, effectiveCompany, activeDriver, invoiceNumber, invoiceDate, weekLabel);
+          await markLoadsInvoiced(filteredLoads.map(l => l.id), savedInv.id);
+          setInvoiceNumber(generateInvoiceNumber());
           setSaveStatus('saved');
           setTimeout(() => setSaveStatus('idle'), 4000);
         } catch {
@@ -100,9 +157,12 @@ export function InvoiceRoute() {
   return (
     <>
       <InvoicePage
-        loads={loads}
-        company={company}
-        carrier={carrier}
+        loads={filteredLoads}
+        company={effectiveCompany}
+        carrier={activeDriver}
+        savedCarriers={savedCarriers ?? []}
+        selectedDriverFilter={selectedDriverFilter}
+        onDriverFilterChange={handleDriverFilterChange}
         invoiceNumber={invoiceNumber}
         invoiceDate={invoiceDate}
         dueDate={dueDate}
@@ -132,8 +192,8 @@ export function InvoiceRoute() {
               <div className="px-6 py-5">
                 <div className="font-bold text-white text-base mb-1">Save to Carrier History?</div>
                 <p className="text-sm mb-5" style={{ color: 'rgba(255,255,255,0.5)', lineHeight: 1.6 }}>
-                  Save this invoice and <strong className="text-white">{loads.length} load{loads.length !== 1 ? 's' : ''}</strong> to{' '}
-                  <strong className="text-white">{carrier.carrierName || 'carrier'}</strong> history so you can track them later.
+                  Save this invoice and <strong className="text-white">{filteredLoads.length} load{filteredLoads.length !== 1 ? 's' : ''}</strong> to{' '}
+                  <strong className="text-white">{activeDriver.carrierName || 'carrier'}</strong> history so you can track them later.
                 </p>
                 <div className="flex gap-3">
                   <button onClick={handleSaveNo}
@@ -181,7 +241,7 @@ export function InvoiceRoute() {
                   </div>
                   <div>
                     <div className="font-bold text-white text-sm">Any Pending Amount?</div>
-                    <div className="text-[11px]" style={{ color: 'rgba(255,255,255,0.4)' }}>For {carrier.carrierName || 'this carrier'}</div>
+                    <div className="text-[11px]" style={{ color: 'rgba(255,255,255,0.4)' }}>For {activeDriver.carrierName || 'this carrier'}</div>
                   </div>
                 </div>
                 <button onClick={handlePendingSkip} className="text-white/40 hover:text-white/80 transition-colors">
@@ -192,7 +252,7 @@ export function InvoiceRoute() {
               {/* Modal body */}
               <div className="px-6 py-5 space-y-4">
                 <p className="text-sm" style={{ color: 'rgba(255,255,255,0.55)', lineHeight: 1.6 }}>
-                  Does <strong className="text-white">{carrier.carrierName || 'this carrier'}</strong> have any previous unpaid balance that should appear on this invoice?
+                  Does <strong className="text-white">{activeDriver.carrierName || 'this carrier'}</strong> have any previous unpaid balance that should appear on this invoice?
                 </p>
                 <div>
                   <label className="block text-[10px] font-bold uppercase tracking-widest mb-1.5" style={{ color: 'rgba(255,255,255,0.4)' }}>Pending Amount ($)</label>
@@ -249,13 +309,13 @@ export function InvoiceRoute() {
           {saveStatus === 'saving' && (
             <div className="bg-ink text-white px-5 py-3 rounded-xl shadow-panel flex items-center gap-3 text-sm font-medium">
               <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              Saving to {carrier.carrierName || 'carrier'} history...
+              Saving to {activeDriver.carrierName || 'carrier'} history...
             </div>
           )}
           {saveStatus === 'saved' && (
             <div className="bg-emerald-600 text-white px-5 py-3 rounded-xl shadow-panel flex items-center gap-3 text-sm font-medium">
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" /></svg>
-              {loads.length} load(s) saved to {carrier.carrierName || 'carrier'} history!
+              {filteredLoads.length} load(s) saved to {activeDriver.carrierName || 'carrier'} history!
             </div>
           )}
           {saveStatus === 'error' && (

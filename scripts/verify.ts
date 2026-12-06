@@ -1,4 +1,4 @@
-import { calcTotals, formatCurrency, generateId, generateInvoiceNumber } from '../src/lib/calc.js';
+import { calcTotals, calcDispatcherCommission, formatCurrency, generateId, generateInvoiceNumber } from '../src/lib/calc.js';
 import { ExtractionResponseSchema } from '../shared/schema.js';
 
 let passed = 0;
@@ -52,6 +52,12 @@ test('generateId returns unique strings', () => {
 test('generateInvoiceNumber starts with INV-', () => {
   const n = generateInvoiceNumber();
   assert(n.startsWith('INV-'), `Expected INV- prefix, got ${n}`);
+});
+
+test('calcDispatcherCommission calculates cut from company fee', () => {
+  const { companyFee, dispatcherPay } = calcDispatcherCommission(1000, 10, 20);
+  assert(companyFee === 100, `Expected companyFee 100, got ${companyFee}`);
+  assert(dispatcherPay === 20, `Expected dispatcherPay 20, got ${dispatcherPay}`);
 });
 
 console.log('\nExtraction Schema Validation:');

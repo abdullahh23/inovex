@@ -1,0 +1,532 @@
+import { useState, useMemo } from 'react';
+import { UserCheck, Plus, Edit2, Trash2, CheckCircle, X, Percent, DollarSign, Truck, Package } from 'lucide-react';
+import type { Dispatcher, Load, CompanySettings, SavedCarrier } from '../types';
+import { calcDispatcherCommission, formatCurrency, formatDate } from '../lib/calc';
+
+interface DispatchersPageProps {
+  dispatchers: Dispatcher[];
+  savedCarriers?: SavedCarrier[];
+  allLoads: Load[];
+  company: CompanySettings;
+  onAddDispatcher: (disp: Omit<Dispatcher, 'id'>) => Promise<Dispatcher>;
+  onUpdateDispatcher: (id: string, updates: Partial<Omit<Dispatcher, 'id'>>) => Promise<void>;
+  onRemoveDispatcher: (id: string) => Promise<void>;
+  onUpdateLoad: (id: string, updates: Partial<Load>) => Promise<void>;
+}
+
+export function DispatchersPage({
+  dispatchers,
+  savedCarriers = [],
+  allLoads,
+  company,
+  onAddDispatcher,
+  onUpdateDispatcher,
+  onRemoveDispatcher,
+  onUpdateLoad,
+}: DispatchersPageProps) {
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [commissionPct, setCommissionPct] = useState('20');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [selectedDispatcherId, setSelectedDispatcherId] = useState<string>('all');
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [showUnassigned, setShowUnassigned] = useState(false);
+
+  const defaultCompanyPct = Number(company.dispatchPercentage) || 10;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    const pct = Math.max(0, Math.min(100, Number(commissionPct) || 0));
+    setSaving(true);
+    try {
+      if (editingId) {
+        await onUpdateDispatcher(editingId, {
+          name: name.trim(),
+          phone: phone.trim(),
+          commissionPercentage: pct,
+        });
+        setStatusMsg('Dispatcher updated.');
+      } else {
+        await onAddDispatcher({
+          name: name.trim(),
+          phone: phone.trim(),
+          commissionPercentage: pct,
+        });
+        setStatusMsg('Dispatcher added.');
+      }
+      setName('');
+      setPhone('');
+      setCommissionPct('20');
+      setEditingId(null);
+      setTimeout(() => setStatusMsg(null), 2500);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startEdit = (d: Dispatcher) => {
+    setEditingId(d.id);
+    setName(d.name);
+    setPhone(d.phone || '');
+    setCommissionPct(String(d.commissionPercentage));
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setName('');
+    setPhone('');
+    setCommissionPct('20');
+  };
+
+  const dispatcherById = useMemo(() => {
+    const map = new Map<string, Dispatcher>();
+    for (const d of dispatchers) map.set(d.id, d);
+    return map;
+  }, [dispatchers]);
+
+  const driverById = useMemo(() => {
+    const map = new Map<string, SavedCarrier>();
+    for (const c of savedCarriers) map.set(c.id, c);
+    return map;
+  }, [savedCarriers]);
+
+  // Helper to resolve effective dispatcher % & driver/company % for a load
+  const getLoadMetrics = (load: Load) => {
+    const disp = load.dispatcherId ? dispatcherById.get(load.dispatcherId) : undefined;
+    const drv = load.driverId
+      ? driverById.get(load.driverId)
+      : savedCarriers.find(c => c.carrierName === load.driverName);
+    const compPct = load.companyDispatchPct ?? drv?.dispatchPercentage ?? defaultCompanyPct;
+    const dispPct = load.dispatcherCommissionPct ?? disp?.commissionPercentage ?? 0;
+    const { companyFee, dispatcherPay } = calcDispatcherCommission(load.grossAmount, compPct, dispPct);
+    return { compPct, dispPct, companyFee, dispatcherPay };
+  };
+
+  // Loads belonging to dispatchers
+  const assignedLoads = useMemo(
+    () => allLoads.filter(l => Boolean(l.dispatcherId || l.dispatcherName)),
+    [allLoads]
+  );
+
+  const unassignedLoads = useMemo(
+    () => allLoads.filter(l => !l.dispatcherId && !l.dispatcherName),
+    [allLoads]
+  );
+
+  const visibleLoads = useMemo(() => {
+    if (showUnassigned) return unassignedLoads;
+    if (selectedDispatcherId === 'all') return assignedLoads;
+    const targetDisp = dispatcherById.get(selectedDispatcherId);
+    return assignedLoads.filter(
+      l => l.dispatcherId === selectedDispatcherId || (targetDisp && l.dispatcherName === targetDisp.name)
+    );
+  }, [showUnassigned, unassignedLoads, assignedLoads, selectedDispatcherId, dispatcherById]);
+
+  // Per-dispatcher summary stats
+  const statsByDispatcher = useMemo(() => {
+    const map = new Map<string, { count: number; gross: number; companyFee: number; dispatcherPay: number }>();
+    for (const d of dispatchers) {
+      map.set(d.id, { count: 0, gross: 0, companyFee: 0, dispatcherPay: 0 });
+    }
+    for (const load of assignedLoads) {
+      const key = load.dispatcherId || dispatchers.find(d => d.name === load.dispatcherName)?.id;
+      if (!key) continue;
+      const entry = map.get(key) || { count: 0, gross: 0, companyFee: 0, dispatcherPay: 0 };
+      const { companyFee, dispatcherPay } = getLoadMetrics(load);
+      entry.count += 1;
+      entry.gross += Number(load.grossAmount) || 0;
+      entry.companyFee += companyFee;
+      entry.dispatcherPay += dispatcherPay;
+      map.set(key, entry);
+    }
+    return map;
+  }, [dispatchers, assignedLoads, defaultCompanyPct]);
+
+  const sheetTotals = useMemo(() => {
+    let gross = 0;
+    let companyFee = 0;
+    let dispatcherPay = 0;
+    for (const l of visibleLoads) {
+      const m = getLoadMetrics(l);
+      gross += Number(l.grossAmount) || 0;
+      companyFee += m.companyFee;
+      dispatcherPay += m.dispatcherPay;
+    }
+    return { count: visibleLoads.length, gross, companyFee, dispatcherPay };
+  }, [visibleLoads, defaultCompanyPct, dispatcherById]);
+
+  const handleLoadDispatcherPctChange = async (load: Load, rawVal: string) => {
+    const pct = Math.max(0, Math.min(100, Number(rawVal) || 0));
+    await onUpdateLoad(load.id, { dispatcherCommissionPct: pct });
+  };
+
+  const handleReassignDispatcher = async (load: Load, newDispatcherId: string) => {
+    if (!newDispatcherId) {
+      await onUpdateLoad(load.id, {
+        dispatcherId: undefined,
+        dispatcherName: undefined,
+        dispatcherCommissionPct: undefined,
+      });
+      return;
+    }
+    const disp = dispatcherById.get(newDispatcherId);
+    if (!disp) return;
+    await onUpdateLoad(load.id, {
+      dispatcherId: disp.id,
+      dispatcherName: disp.name,
+      dispatcherCommissionPct: disp.commissionPercentage,
+      companyDispatchPct: load.companyDispatchPct ?? defaultCompanyPct,
+    });
+  };
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      <div>
+        <h1 className="text-xl md:text-2xl font-bold text-ink tracking-tight">Dispatchers</h1>
+        <p className="text-steel text-sm mt-0.5">
+          Manage your company dispatchers, set their commission %, and track which dispatcher booked which driver&apos;s load.
+        </p>
+      </div>
+
+      {/* Add / Edit Dispatcher Form */}
+      <form
+        onSubmit={handleSubmit}
+        className="bg-white dark:bg-gray-900 rounded-lg shadow-panel border border-gray-200 dark:border-gray-800 p-6 space-y-4"
+      >
+        <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/30 text-signal flex items-center justify-center border border-blue-100 dark:border-blue-900/40">
+              <UserCheck size={16} />
+            </div>
+            <h2 className="text-sm font-semibold text-ink dark:text-gray-200">
+              {editingId ? 'Edit Dispatcher' : 'Add Company Dispatcher'}
+            </h2>
+          </div>
+          {editingId && (
+            <button
+              type="button"
+              onClick={cancelEdit}
+              className="flex items-center gap-1 text-xs font-semibold text-steel hover:text-ink"
+            >
+              <X size={14} /> Cancel
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
+              Dispatcher Name *
+            </label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="e.g. Ali Khan"
+              className="w-full border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-2.5 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
+            />
+          </div>
+          <div>
+            <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
+              Phone / Contact (Optional)
+            </label>
+            <input
+              type="text"
+              value={phone}
+              onChange={e => setPhone(e.target.value)}
+              placeholder="(555) 123-4567"
+              className="w-full border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-2.5 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
+            />
+          </div>
+          <div>
+            <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
+              Commission % (of Company Fee)
+            </label>
+            <div className="relative">
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                value={commissionPct}
+                onChange={e => setCommissionPct(e.target.value)}
+                className="w-full border border-gray-200 dark:border-gray-700 rounded-lg pl-4 pr-9 py-2.5 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
+              />
+              <Percent size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-steel" />
+            </div>
+            <p className="text-[11px] text-steel mt-1">
+              Example: $1,000 load × {defaultCompanyPct}% company fee = {formatCurrency(1000 * (defaultCompanyPct / 100))} → {commissionPct || 0}% ={' '}
+              {formatCurrency(calcDispatcherCommission(1000, defaultCompanyPct, Number(commissionPct) || 0).dispatcherPay)}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <button
+            type="submit"
+            disabled={saving || !name.trim()}
+            className="flex items-center gap-2 px-5 py-2.5 bg-signal text-white rounded-lg font-semibold text-sm hover:bg-signal/90 disabled:opacity-50 shadow-sm transition-colors"
+          >
+            <Plus size={16} />
+            {editingId ? 'Update Dispatcher' : 'Add Dispatcher'}
+          </button>
+          {statusMsg && (
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600">
+              <CheckCircle size={14} /> {statusMsg}
+            </span>
+          )}
+        </div>
+      </form>
+
+      {/* Dispatcher Cards */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-ink dark:text-gray-200">
+            Team Dispatchers ({dispatchers.length})
+          </h2>
+          {unassignedLoads.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowUnassigned(!showUnassigned)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                showUnassigned
+                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                  : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-steel hover:text-ink'
+              }`}
+            >
+              {showUnassigned ? 'Showing Unassigned Loads' : `Unassigned Loads (${unassignedLoads.length})`}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* All Dispatchers Card */}
+          <div
+            onClick={() => { setShowUnassigned(false); setSelectedDispatcherId('all'); }}
+            className={`cursor-pointer rounded-lg p-4 border transition-all shadow-card bg-white dark:bg-gray-900 ${
+              !showUnassigned && selectedDispatcherId === 'all'
+                ? 'border-signal ring-2 ring-signal/15'
+                : 'border-gray-200 dark:border-gray-800 hover:border-gray-300'
+            }`}
+          >
+            <div className="text-xs font-bold uppercase tracking-wider text-steel">All Dispatchers</div>
+            <div className="mt-2 flex items-baseline justify-between">
+              <span className="text-2xl font-bold text-ink dark:text-gray-100">{assignedLoads.length}</span>
+              <span className="text-xs font-semibold text-signal">Booked Loads</span>
+            </div>
+            <div className="mt-2 text-xs text-steel">Click to view combined dispatcher record</div>
+          </div>
+
+          {dispatchers.map(disp => {
+            const stats = statsByDispatcher.get(disp.id) || { count: 0, gross: 0, companyFee: 0, dispatcherPay: 0 };
+            const isSelected = !showUnassigned && selectedDispatcherId === disp.id;
+            return (
+              <div
+                key={disp.id}
+                onClick={() => { setShowUnassigned(false); setSelectedDispatcherId(disp.id); }}
+                className={`cursor-pointer rounded-lg p-4 border transition-all shadow-card bg-white dark:bg-gray-900 ${
+                  isSelected
+                    ? 'border-signal ring-2 ring-signal/15'
+                    : 'border-gray-200 dark:border-gray-800 hover:border-gray-300'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-bold text-ink dark:text-gray-100 text-sm">{disp.name}</h3>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-signal border border-blue-100">
+                        {disp.commissionPercentage}%
+                      </span>
+                    </div>
+                    {disp.phone && <div className="text-xs text-steel mt-0.5">{disp.phone}</div>}
+                  </div>
+                  <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => startEdit(disp)}
+                      title="Edit dispatcher & %"
+                      className="p-1.5 text-steel hover:text-signal rounded-md hover:bg-blue-50"
+                    >
+                      <Edit2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedDispatcherId === disp.id) setSelectedDispatcherId('all');
+                        onRemoveDispatcher(disp.id);
+                      }}
+                      title="Remove dispatcher"
+                      className="p-1.5 text-steel hover:text-red-600 rounded-md hover:bg-red-50"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-800 grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <div className="text-[10px] text-steel uppercase">Loads</div>
+                    <div className="font-bold text-ink dark:text-gray-100">{stats.count}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-steel uppercase">Co. Fee</div>
+                    <div className="font-semibold text-ink dark:text-gray-200">{formatCurrency(stats.companyFee)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-steel uppercase">Earned</div>
+                    <div className="font-bold text-emerald-600">{formatCurrency(stats.dispatcherPay)}</div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="bg-white dark:bg-gray-900 rounded-lg p-4 border border-gray-200 dark:border-gray-800 shadow-card">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-steel">
+            <span>Loads in Sheet</span>
+            <Package size={14} className="text-signal" />
+          </div>
+          <div className="mt-1.5 text-xl font-bold text-ink dark:text-gray-100">{sheetTotals.count}</div>
+        </div>
+        <div className="bg-white dark:bg-gray-900 rounded-lg p-4 border border-gray-200 dark:border-gray-800 shadow-card">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-steel">
+            <span>Total Gross</span>
+            <Truck size={14} className="text-signal" />
+          </div>
+          <div className="mt-1.5 text-xl font-bold text-ink dark:text-gray-100">{formatCurrency(sheetTotals.gross)}</div>
+        </div>
+        <div className="bg-white dark:bg-gray-900 rounded-lg p-4 border border-gray-200 dark:border-gray-800 shadow-card">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-steel">
+            <span>Company Dispatch Fee</span>
+            <DollarSign size={14} className="text-signal" />
+          </div>
+          <div className="mt-1.5 text-xl font-bold text-ink dark:text-gray-100">{formatCurrency(sheetTotals.companyFee)}</div>
+        </div>
+        <div className="bg-white dark:bg-gray-900 rounded-lg p-4 border border-gray-200 dark:border-gray-800 shadow-card">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-steel">
+            <span>Dispatcher Commission</span>
+            <Percent size={14} className="text-emerald-600" />
+          </div>
+          <div className="mt-1.5 text-xl font-bold text-emerald-600">{formatCurrency(sheetTotals.dispatcherPay)}</div>
+        </div>
+      </div>
+
+      {/* Dispatcher Load Sheet / Record Table */}
+      <section className="bg-white dark:bg-gray-900 rounded-lg shadow-panel border border-gray-200 dark:border-gray-800 overflow-hidden">
+        <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-ink dark:text-gray-200">
+              {showUnassigned
+                ? 'Unassigned Loads (Assign a Dispatcher)'
+                : selectedDispatcherId === 'all'
+                  ? 'Dispatcher Sheet & Load Record'
+                  : `${dispatcherById.get(selectedDispatcherId)?.name || 'Dispatcher'} — Load Record`}
+            </h2>
+            <p className="text-xs text-steel mt-0.5">
+              You can adjust each load&apos;s dispatcher % directly in the table.
+            </p>
+          </div>
+        </div>
+
+        {visibleLoads.length === 0 ? (
+          <div className="text-center py-12 text-steel text-sm">
+            {showUnassigned
+              ? 'All loads have a dispatcher assigned.'
+              : 'No booked loads recorded for this dispatcher yet. Select a dispatcher below the Upload RC box on Weekly Loads.'}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead>
+                <tr className="text-[11px] font-semibold uppercase tracking-wider text-steel bg-lane dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+                  <th className="px-4 py-3 text-left">Load # / Date</th>
+                  <th className="px-4 py-3 text-left">Dispatcher</th>
+                  <th className="px-4 py-3 text-left">Driver</th>
+                  <th className="px-4 py-3 text-left">Broker &amp; Route</th>
+                  <th className="px-4 py-3 text-right">Gross</th>
+                  <th className="px-4 py-3 text-right">Co. Fee</th>
+                  <th className="px-4 py-3 text-center">Disp. %</th>
+                  <th className="px-4 py-3 text-right">Disp. Pay</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                {visibleLoads.map(load => {
+                  const { compPct, dispPct, companyFee, dispatcherPay } = getLoadMetrics(load);
+                  const route =
+                    load.originCity && load.destinationCity
+                      ? `${load.originCity}, ${load.originState} → ${load.destinationCity}, ${load.destinationState}`
+                      : '—';
+                  return (
+                    <tr key={load.id} className="hover:bg-blue-50/30 dark:hover:bg-gray-800/40 transition-colors">
+                      <td className="px-4 py-3">
+                        <div className="font-mono font-semibold text-ink dark:text-gray-100 text-xs">
+                          #{load.loadNumber || '—'}
+                        </div>
+                        <div className="text-[11px] text-steel">{formatDate(load.pickupDate) || '—'}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          value={load.dispatcherId || ''}
+                          onChange={e => handleReassignDispatcher(load, e.target.value)}
+                          className="text-xs font-medium bg-lane dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-2 py-1 text-ink dark:text-gray-200 focus:outline-none focus:border-signal"
+                        >
+                          <option value="">Unassigned</option>
+                          {dispatchers.map(d => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} ({d.commissionPercentage}%)
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink dark:text-gray-200">
+                          <Truck size={12} className="text-steel" />
+                          {load.driverName || '—'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="text-xs font-medium text-ink dark:text-gray-200">{load.brokerName || '—'}</div>
+                        <div className="text-[11px] text-steel">{route}</div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-medium text-ink dark:text-gray-200">
+                        {formatCurrency(load.grossAmount)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs text-steel">
+                        <div>{formatCurrency(companyFee)}</div>
+                        <div className="text-[10px]">({compPct}%)</div>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.5"
+                            value={dispPct}
+                            onChange={e => handleLoadDispatcherPctChange(load, e.target.value)}
+                            className="w-16 text-center text-xs font-semibold bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-md py-1 px-1.5 text-ink dark:text-gray-200 focus:outline-none focus:border-signal"
+                          />
+                          <span className="text-xs text-steel">%</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold text-emerald-600">
+                        {formatCurrency(dispatcherPay)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,15 +1,29 @@
 import { useState } from 'react';
-import { Trash2, Edit2, Check, X, Sparkles, FileInput } from 'lucide-react';
-import type { Load } from '../types';
+import { Trash2, Edit2, Check, X, Sparkles, FileInput, Truck, UserCheck, ArrowUp, ArrowDown } from 'lucide-react';
+import type { Load, SavedCarrier, Dispatcher } from '../types';
 import { formatCurrency, formatDate } from '../lib/calc';
 
 interface LoadTableProps {
   loads: Load[];
+  savedCarriers?: SavedCarrier[];
+  savedDispatchers?: Dispatcher[];
+  companyDispatchPct?: number;
   onRemove: (id: string) => void;
   onUpdate?: (id: string, updates: Partial<Load>) => void;
+  onMoveUp?: (id: string) => void;
+  onMoveDown?: (id: string) => void;
 }
 
-export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
+export function LoadTable({
+  loads,
+  savedCarriers = [],
+  savedDispatchers = [],
+  companyDispatchPct = 10,
+  onRemove,
+  onUpdate,
+  onMoveUp,
+  onMoveDown,
+}: LoadTableProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<Load>>({});
 
@@ -49,6 +63,7 @@ export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
             <tr className="text-[11px] font-semibold uppercase tracking-wider text-steel bg-lane border-b border-gray-200">
               <th className="px-4 py-3.5 text-left">Load Info</th>
               <th className="px-4 py-3.5 text-left">Broker</th>
+              <th className="px-4 py-3.5 text-left">Driver / Disp.</th>
               <th className="px-4 py-3.5 text-left">Pickup Date</th>
               <th className="px-4 py-3.5 text-left">Route</th>
               <th className="px-4 py-3.5 text-right">Gross Pay</th>
@@ -56,9 +71,10 @@ export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {loads.map((load) => {
+            {loads.map((load, idx) => {
               const isEditing = editingId === load.id;
               const isExtracted = load.source === 'extract';
+              const canReorder = Boolean(onMoveUp && onMoveDown) && loads.length > 1;
               const route = load.originCity && load.destinationCity
                 ? `${load.originCity}, ${load.originState} → ${load.destinationCity}, ${load.destinationState}`
                 : '—';
@@ -83,6 +99,45 @@ export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
                         className="w-full bg-white border border-signal/40 rounded-lg px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-signal/30"
                         placeholder="Broker Name"
                       />
+                    </td>
+                    <td className="px-3 py-2 space-y-1">
+                      <select
+                        value={editForm.driverId || ''}
+                        onChange={(e) => {
+                          const d = savedCarriers.find(c => c.id === e.target.value);
+                          setEditForm(prev => ({
+                            ...prev,
+                            driverId: d?.id,
+                            driverName: d?.carrierName,
+                            companyDispatchPct: d?.dispatchPercentage ?? prev.companyDispatchPct ?? companyDispatchPct,
+                          }));
+                        }}
+                        className="w-full bg-white border border-signal/40 rounded-lg px-2 py-1 text-[11px] text-ink"
+                      >
+                        <option value="">Driver (None)</option>
+                        {savedCarriers.map(c => (
+                          <option key={c.id} value={c.id}>{c.carrierName}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={editForm.dispatcherId || ''}
+                        onChange={(e) => {
+                          const d = savedDispatchers.find(x => x.id === e.target.value);
+                          setEditForm(prev => ({
+                            ...prev,
+                            dispatcherId: d?.id,
+                            dispatcherName: d?.name,
+                            dispatcherCommissionPct: d?.commissionPercentage,
+                            companyDispatchPct: prev.companyDispatchPct ?? companyDispatchPct,
+                          }));
+                        }}
+                        className="w-full bg-white border border-signal/40 rounded-lg px-2 py-1 text-[11px] text-ink"
+                      >
+                        <option value="">Dispatcher (None)</option>
+                        {savedDispatchers.map(d => (
+                          <option key={d.id} value={d.id}>{d.name} ({d.commissionPercentage}%)</option>
+                        ))}
+                      </select>
                     </td>
                     <td className="px-3 py-2">
                       <input
@@ -175,6 +230,29 @@ export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
                     </div>
                   </td>
                   <td className="px-4 py-3.5 text-ink font-medium">{load.brokerName || '—'}</td>
+                  <td className="px-4 py-3.5">
+                    <div className="space-y-1 text-xs">
+                      {load.driverName ? (
+                        <div className="inline-flex items-center gap-1 text-ink font-medium">
+                          <Truck size={11} className="text-signal shrink-0" />
+                          <span>{load.driverName}</span>
+                        </div>
+                      ) : (
+                        <span className="text-steel/50">No driver</span>
+                      )}
+                      {load.dispatcherName && (
+                        <div className="flex items-center gap-1 text-[11px] text-emerald-700 font-medium">
+                          <UserCheck size={11} className="shrink-0" />
+                          <span>{load.dispatcherName}</span>
+                          {load.dispatcherCommissionPct !== undefined && (
+                            <span className="px-1 py-0.2 bg-emerald-50 border border-emerald-200 rounded text-[10px]">
+                              {load.dispatcherCommissionPct}%
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </td>
                   <td className="px-4 py-3.5 text-road text-sm">{formatDate(load.pickupDate)}</td>
                   <td className="px-4 py-3.5 text-road text-sm">{route}</td>
                   <td className="px-4 py-3.5 text-right font-mono font-semibold text-ink text-sm">
@@ -182,6 +260,28 @@ export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
                   </td>
                   <td className="px-4 py-3.5 text-right">
                     <div className="flex items-center justify-end gap-1">
+                      {canReorder && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => onMoveUp?.(load.id)}
+                            className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-signal hover:bg-blue-50 disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                            title="Move up"
+                          >
+                            <ArrowUp size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === loads.length - 1}
+                            onClick={() => onMoveDown?.(load.id)}
+                            className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-signal hover:bg-blue-50 disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                            title="Move down"
+                          >
+                            <ArrowDown size={13} />
+                          </button>
+                        </>
+                      )}
                       {onUpdate && (
                         <button
                           onClick={() => startEditing(load)}
@@ -209,9 +309,10 @@ export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
 
       {/* Mobile Card Layout */}
       <div className="md:hidden space-y-2.5">
-        {loads.map((load) => {
+        {loads.map((load, idx) => {
           const isEditing = editingId === load.id;
           const isExtracted = load.source === 'extract';
+          const canReorder = Boolean(onMoveUp && onMoveDown) && loads.length > 1;
           const route = load.originCity && load.destinationCity
             ? `${load.originCity}, ${load.originState} → ${load.destinationCity}, ${load.destinationState}`
             : '—';
@@ -333,6 +434,28 @@ export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
                   )}
                 </div>
                 <div className="flex items-center gap-1">
+                  {canReorder && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => onMoveUp?.(load.id)}
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-signal hover:bg-blue-50 disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                        title="Move up"
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === loads.length - 1}
+                        onClick={() => onMoveDown?.(load.id)}
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-steel hover:text-signal hover:bg-blue-50 disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                        title="Move down"
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+                    </>
+                  )}
                   {onUpdate && (
                     <button
                       onClick={() => startEditing(load)}
@@ -369,6 +492,21 @@ export function LoadTable({ loads, onRemove, onUpdate }: LoadTableProps) {
                   <div className="text-[10px] font-semibold text-steel uppercase tracking-wider mb-0.5">Route</div>
                   <div className="text-road truncate">{route}</div>
                 </div>
+                {(load.driverName || load.dispatcherName) && (
+                  <div className="col-span-2 flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100">
+                    {load.driverName && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink">
+                        <Truck size={11} className="text-signal" /> {load.driverName}
+                      </span>
+                    )}
+                    {load.dispatcherName && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                        <UserCheck size={11} /> {load.dispatcherName}
+                        {load.dispatcherCommissionPct !== undefined ? ` (${load.dispatcherCommissionPct}%)` : ''}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           );
