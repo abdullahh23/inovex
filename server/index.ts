@@ -360,6 +360,7 @@ app.post('/api/dispatchers/create-login',
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
+    let targetAuthUserId: string | null = null;
     const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
       email: cleanEmail,
       password,
@@ -367,9 +368,31 @@ app.post('/api/dispatchers/create-login',
       user_metadata: { full_name: dispatcherName || cleanEmail },
     });
 
-    if (createErr || !created.user) {
-      res.status(400).json({ success: false, error: createErr?.message || 'Failed to create dispatcher login' });
-      return;
+    if (created?.user) {
+      targetAuthUserId = created.user.id;
+    } else {
+      // If user already exists, look up by email and update password + link as dispatcher
+      const { data: existingProfile } = await adminClient
+        .from('profiles')
+        .select('id')
+        .eq('email', cleanEmail)
+        .maybeSingle();
+
+      if (!existingProfile?.id) {
+        res.status(400).json({ success: false, error: createErr?.message || 'Failed to create dispatcher login' });
+        return;
+      }
+
+      const existingId = String(existingProfile.id);
+      targetAuthUserId = existingId;
+      const { error: updAuthErr } = await adminClient.auth.admin.updateUserById(existingId, {
+        password,
+        email_confirm: true,
+      });
+      if (updAuthErr) {
+        res.status(400).json({ success: false, error: updAuthErr.message });
+        return;
+      }
     }
 
     const { error: profileErr } = await adminClient
@@ -380,7 +403,7 @@ app.post('/api/dispatchers/create-login',
         owner_user_id: req.userId,
         dispatcher_id: dispatcherId,
       })
-      .eq('id', created.user.id);
+      .eq('id', targetAuthUserId);
 
     if (profileErr) {
       res.status(500).json({
@@ -390,7 +413,7 @@ app.post('/api/dispatchers/create-login',
       return;
     }
 
-    res.json({ success: true, userId: created.user.id, email: cleanEmail });
+    res.json({ success: true, userId: targetAuthUserId, email: cleanEmail });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to create dispatcher login';
     res.status(500).json({ success: false, error: message });
