@@ -1,12 +1,12 @@
 import { useState, useMemo } from 'react';
-import { LogOut, Truck, Plus, CheckCircle, AlertTriangle, Package, DollarSign, Percent } from 'lucide-react';
+import { LogOut, Truck, Plus, CheckCircle, AlertTriangle, Package, DollarSign, Percent, Edit2, Trash2, Check, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppLoads, useAppSettings } from '../contexts/DataContext';
 import { UploadZone } from '../components/UploadZone';
-import { LoadTable } from '../components/LoadTable';
 import { ManualLoadModal } from '../components/loads/ManualLoadModal';
-import { calcDispatcherCommission, formatCurrency, generateId } from '../lib/calc';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { calcDispatcherCommission, formatCurrency, formatDate, generateId } from '../lib/calc';
 import type { Load, SavedCarrier } from '../types';
 
 export function DispatcherPortalPage() {
@@ -24,6 +24,9 @@ export function DispatcherPortalPage() {
   const [manualOpen, setManualOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [editingLoadId, setEditingLoadId] = useState<string | null>(null);
+  const [editLoadForm, setEditLoadForm] = useState<Partial<Load>>({});
+  const [deleteTarget, setDeleteTarget] = useState<Load | null>(null);
 
   const activeDriver = useMemo(
     () => (savedCarriers ?? []).find(d => d.id === selectedDriverId) || (savedCarriers ?? [])[0],
@@ -233,17 +236,237 @@ export function DispatcherPortalPage() {
           </div>
         </div>
 
-        {/* My Booked Loads Table */}
-        <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg shadow-panel p-5 space-y-3">
-          <h2 className="text-sm font-semibold">My Booked Loads ({allLoads.length})</h2>
-          <LoadTable
-            loads={allLoads}
-            savedCarriers={savedCarriers ?? []}
-            onRemove={id => removeLoad(id).catch(console.error)}
-            onUpdate={(id, updates) => updateLoad(id, updates).catch(console.error)}
-          />
+        {/* My Booked Loads Excel-Style Table */}
+        <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg shadow-panel overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800">
+            <h2 className="text-sm font-semibold">My Booked Loads ({allLoads.length})</h2>
+            <p className="text-xs text-steel mt-0.5">Green rows are Paid by company; Red rows are Unpaid.</p>
+          </div>
+
+          {allLoads.length === 0 ? (
+            <div className="text-center py-12 text-steel text-sm">
+              No booked loads yet. Upload a rate confirmation or add a load manually above.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border-collapse border border-gray-200 dark:border-gray-700">
+                <thead>
+                  <tr className="text-[11px] font-semibold uppercase tracking-wider text-steel bg-lane dark:bg-gray-800 border-b-2 border-gray-300 dark:border-gray-700 divide-x divide-gray-200 dark:divide-gray-700">
+                    <th className="px-4 py-3 text-left">Load # / Date</th>
+                    <th className="px-4 py-3 text-left">Driver</th>
+                    <th className="px-4 py-3 text-left">Broker &amp; Route</th>
+                    <th className="px-4 py-3 text-right">Gross</th>
+                    <th className="px-4 py-3 text-right">Co. Fee</th>
+                    <th className="px-4 py-3 text-center">My %</th>
+                    <th className="px-4 py-3 text-right">My Pay</th>
+                    <th className="px-4 py-3 text-center">Status</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                  {allLoads.map(load => {
+                    const isEditingRow = editingLoadId === load.id;
+                    const activeObj = isEditingRow ? { ...load, ...editLoadForm } : load;
+                    const drv = (savedCarriers ?? []).find(
+                      c => c.id === activeObj.driverId || c.carrierName === activeObj.driverName
+                    );
+                    const compPct = activeObj.companyDispatchPct ?? drv?.dispatchPercentage ?? defaultCompanyPct;
+                    const dispPct = isSalary ? 0 : (activeObj.dispatcherCommissionPct ?? myPct);
+                    const { companyFee, dispatcherPay } = isSalary
+                      ? { companyFee: +(Math.max(0, Number(activeObj.grossAmount) || 0) * (compPct / 100)).toFixed(2), dispatcherPay: 0 }
+                      : calcDispatcherCommission(activeObj.grossAmount, compPct, dispPct);
+                    const route =
+                      load.originCity && load.destinationCity
+                        ? `${load.originCity}, ${load.originState} → ${load.destinationCity}, ${load.destinationState}`
+                        : '—';
+
+                    if (isEditingRow) {
+                      return (
+                        <tr key={load.id} className="bg-blue-50/60 dark:bg-gray-800/60 divide-x divide-gray-200/80 dark:divide-gray-700">
+                          <td className="px-3 py-2.5 space-y-1">
+                            <input
+                              type="text"
+                              value={editLoadForm.loadNumber || ''}
+                              onChange={e => setEditLoadForm(p => ({ ...p, loadNumber: e.target.value }))}
+                              className="w-24 bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 text-xs font-mono"
+                              placeholder="Load #"
+                            />
+                            <input
+                              type="date"
+                              value={editLoadForm.pickupDate || ''}
+                              onChange={e => setEditLoadForm(p => ({ ...p, pickupDate: e.target.value }))}
+                              className="w-32 block bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 text-[11px]"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <select
+                              value={editLoadForm.driverId || ''}
+                              onChange={e => {
+                                const d = (savedCarriers ?? []).find(c => c.id === e.target.value);
+                                setEditLoadForm(p => ({
+                                  ...p,
+                                  driverId: d?.id,
+                                  driverName: d?.carrierName,
+                                  companyDispatchPct: d?.dispatchPercentage ?? p.companyDispatchPct,
+                                }));
+                              }}
+                              className="text-xs bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 max-w-[160px]"
+                            >
+                              <option value="">No Driver</option>
+                              {(savedCarriers ?? []).map(c => (
+                                <option key={c.id} value={c.id}>{c.carrierName}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="px-3 py-2.5 space-y-1">
+                            <input
+                              type="text"
+                              value={editLoadForm.brokerName || ''}
+                              onChange={e => setEditLoadForm(p => ({ ...p, brokerName: e.target.value }))}
+                              className="w-full bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 text-xs"
+                              placeholder="Broker"
+                            />
+                            <div className="grid grid-cols-4 gap-1">
+                              <input type="text" placeholder="Orig" value={editLoadForm.originCity || ''} onChange={e => setEditLoadForm(p => ({ ...p, originCity: e.target.value }))} className="bg-white dark:bg-gray-900 border border-signal/40 rounded px-1.5 py-0.5 text-[10px]" />
+                              <input type="text" placeholder="ST" value={editLoadForm.originState || ''} onChange={e => setEditLoadForm(p => ({ ...p, originState: e.target.value.toUpperCase() }))} className="bg-white dark:bg-gray-900 border border-signal/40 rounded px-1.5 py-0.5 text-[10px] uppercase" />
+                              <input type="text" placeholder="Dest" value={editLoadForm.destinationCity || ''} onChange={e => setEditLoadForm(p => ({ ...p, destinationCity: e.target.value }))} className="bg-white dark:bg-gray-900 border border-signal/40 rounded px-1.5 py-0.5 text-[10px]" />
+                              <input type="text" placeholder="ST" value={editLoadForm.destinationState || ''} onChange={e => setEditLoadForm(p => ({ ...p, destinationState: e.target.value.toUpperCase() }))} className="bg-white dark:bg-gray-900 border border-signal/40 rounded px-1.5 py-0.5 text-[10px] uppercase" />
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editLoadForm.grossAmount ?? 0}
+                              onChange={e => setEditLoadForm(p => ({ ...p, grossAmount: Number(e.target.value) || 0 }))}
+                              className="w-24 text-right bg-white dark:bg-gray-900 border border-signal/40 rounded px-2 py-1 text-xs font-mono font-bold"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-xs text-steel">
+                            <div>{formatCurrency(companyFee)}</div>
+                            <div className="text-[10px]">({compPct}%)</div>
+                          </td>
+                          <td className="px-3 py-2.5 text-center text-xs font-semibold">
+                            {isSalary ? '—' : `${dispPct}%`}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-bold text-emerald-600">
+                            {isSalary ? '—' : formatCurrency(dispatcherPay)}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${load.dispatcherPaid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                              {load.dispatcherPaid ? 'Paid' : 'Unpaid'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await updateLoad(load.id, editLoadForm);
+                                  setEditingLoadId(null);
+                                  setEditLoadForm({});
+                                }}
+                                className="p-1.5 rounded bg-emerald-600 text-white hover:bg-emerald-700"
+                                title="Save"
+                              >
+                                <Check size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { setEditingLoadId(null); setEditLoadForm({}); }}
+                                className="p-1.5 rounded bg-gray-200 text-gray-700 hover:bg-gray-300"
+                                title="Cancel"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    return (
+                      <tr
+                        key={load.id}
+                        className={`divide-x divide-gray-200/70 dark:divide-gray-700/70 transition-colors border-l-4 ${
+                          load.dispatcherPaid
+                            ? 'bg-emerald-50/90 hover:bg-emerald-100/80 dark:bg-emerald-950/35 border-l-emerald-500'
+                            : 'bg-red-50/80 hover:bg-red-100/70 dark:bg-red-950/30 border-l-red-500'
+                        }`}
+                      >
+                        <td className="px-4 py-3">
+                          <div className="font-mono font-semibold text-xs">#{load.loadNumber || '—'}</div>
+                          <div className="text-[11px] text-steel">{formatDate(load.pickupDate) || '—'}</div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                            <Truck size={12} className="text-steel shrink-0" />
+                            {load.driverName || '—'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="text-xs font-medium">{load.brokerName || '—'}</div>
+                          <div className="text-[11px] text-steel">{route}</div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-medium">
+                          {formatCurrency(load.grossAmount)}
+                        </td>
+                        <td className="px-4 py-3 text-right text-xs text-steel">
+                          <div>{formatCurrency(companyFee)}</div>
+                          <div className="text-[10px]">({compPct}%)</div>
+                        </td>
+                        <td className="px-4 py-3 text-center text-xs font-semibold">
+                          {isSalary ? <span className="text-steel font-normal">—</span> : `${dispPct}%`}
+                        </td>
+                        <td className="px-4 py-3 text-right font-bold text-emerald-600">
+                          {isSalary ? <span className="text-steel font-normal">—</span> : formatCurrency(dispatcherPay)}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${load.dispatcherPaid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                            {load.dispatcherPaid ? 'Paid' : 'Unpaid'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => { setEditingLoadId(load.id); setEditLoadForm({ ...load }); }}
+                              title="Edit load"
+                              className="p-1.5 text-steel hover:text-signal rounded-md hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-colors"
+                            >
+                              <Edit2 size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(load)}
+                              title="Delete load"
+                              className="p-1.5 text-steel hover:text-red-600 rounded-md hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </main>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Load?"
+        message={`Are you sure you want to delete Load #${deleteTarget?.loadNumber || 'this load'} from your record?`}
+        confirmLabel="Yes, Delete Load"
+        onConfirm={async () => {
+          if (deleteTarget) await removeLoad(deleteTarget.id);
+          setDeleteTarget(null);
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
 
       <ManualLoadModal
         open={manualOpen}
