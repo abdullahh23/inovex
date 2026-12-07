@@ -12,7 +12,7 @@ import type { Load, SavedCarrier } from '../types';
 
 export function DispatcherPortalPage() {
   const navigate = useNavigate();
-  const { profile, signOut } = useAuth();
+  const { profile, signOut, canUploadFile, refreshProfile } = useAuth();
   const { allLoads, addLoad, updateLoad, removeLoad } = useAppLoads();
   const { company, savedCarriers, savedDispatchers } = useAppSettings();
 
@@ -209,7 +209,14 @@ export function DispatcherPortalPage() {
             </button>
           </div>
 
-          <UploadZone onLoadExtracted={handleExtracted} />
+          <UploadZone
+            onLoadExtracted={async load => {
+              await handleExtracted(load);
+              refreshProfile().catch(() => {});
+            }}
+            disabled={!canUploadFile}
+            disabledMessage={`File upload limit reached (${profile?.file_uploads_used ?? 0}/${profile?.file_upload_limit ?? 20}). Contact admin to increase your limit.`}
+          />
 
           {/* Driver Cards */}
           <div className="space-y-2 pt-2">

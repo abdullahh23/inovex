@@ -190,6 +190,7 @@ export async function updateUserManualLimit(userId: string, limit: number) {
 export async function updateUserFileLimit(userId: string, limit: number) {
   const { error } = await supabase.from('profiles').update({
     file_upload_limit: limit,
+    monthly_upload_limit: limit,
     updated_at: new Date().toISOString(),
   }).eq('id', userId);
   if (error) throw new Error(error.message);

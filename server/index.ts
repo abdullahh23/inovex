@@ -47,9 +47,14 @@ interface AuthenticatedRequest extends express.Request {
     id: string;
     role?: string;
     status: string;
+    is_disabled?: boolean;
     monthly_upload_limit: number;
     uploads_used: number;
     uploads_reset_at: string;
+    file_upload_limit?: number | null;
+    file_uploads_used?: number | null;
+    manual_load_limit?: number | null;
+    manual_loads_used?: number | null;
   };
 }
 
@@ -78,7 +83,7 @@ async function requireAuth(req: AuthenticatedRequest, res: express.Response, nex
   try {
     const { data } = await supabase
       .from('profiles')
-      .select('id, role, status, monthly_upload_limit, uploads_used, uploads_reset_at')
+      .select('id, role, status, is_disabled, monthly_upload_limit, uploads_used, uploads_reset_at, file_upload_limit, file_uploads_used, manual_load_limit, manual_loads_used')
       .eq('id', user.id)
       .single();
     profile = data ?? undefined;
@@ -116,6 +121,12 @@ async function requireApproval(req: AuthenticatedRequest, res: express.Response,
   // If status column doesn't exist yet (migration not run), treat as approved
   if (!profile.status) return next();
 
+  // Check disabled flag
+  if (profile.is_disabled) {
+    res.status(403).json({ success: false, error: 'Account disabled. Contact admin for assistance.' });
+    return;
+  }
+
   // Check approval status
   if (profile.status === 'pending') {
     res.status(403).json({ success: false, error: 'Account pending approval. Please wait for admin to approve your account.' });
@@ -144,11 +155,13 @@ async function requireApproval(req: AuthenticatedRequest, res: express.Response,
     profile.uploads_used = 0;
   }
 
-  // Check quota (0 = unlimited)
-  if (profile.monthly_upload_limit > 0 && profile.uploads_used >= profile.monthly_upload_limit) {
+  // Check file upload quota using file_upload_limit / file_uploads_used (0 = unlimited)
+  const effectiveLimit = profile.file_upload_limit ?? profile.monthly_upload_limit ?? 20;
+  const effectiveUsed = profile.file_uploads_used ?? profile.uploads_used ?? 0;
+  if (effectiveLimit > 0 && effectiveUsed >= effectiveLimit) {
     res.status(403).json({
       success: false,
-      error: `Monthly upload limit reached (${profile.uploads_used}/${profile.monthly_upload_limit}). Contact admin to increase your limit.`
+      error: `File upload limit reached (${effectiveUsed}/${effectiveLimit}). Contact admin to increase your limit.`
     });
     return;
   }
