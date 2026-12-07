@@ -14,9 +14,11 @@ export type Profile = {
   email: string;
   full_name: string | null;
   phone: string | null;
-  role: 'user' | 'admin';
+  role: 'user' | 'admin' | 'dispatcher';
   is_disabled: boolean;
   status: 'pending' | 'approved' | 'suspended';
+  owner_user_id?: string | null;
+  dispatcher_id?: string | null;
   monthly_upload_limit: number;
   uploads_used: number;
   manual_load_limit: number;

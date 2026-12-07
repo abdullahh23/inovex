@@ -8,12 +8,13 @@ interface AuthContextValue {
   profile: Profile | null;
   loading: boolean;
   signUp: (email: string, password: string, fullName: string, phone?: string) => Promise<{ error: string | null }>;
-  signIn: (email: string, password: string) => Promise<{ error: string | null; role?: 'user' | 'admin' }>;
+  signIn: (email: string, password: string) => Promise<{ error: string | null; role?: 'user' | 'admin' | 'dispatcher' }>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<{ error: string | null }>;
   resendVerification: () => Promise<{ error: string | null }>;
   refreshProfile: () => Promise<void>;
   isAdmin: boolean;
+  isDispatcher: boolean;
   isPending: boolean;
   isSuspended: boolean;
   canUpload: boolean;
@@ -179,6 +180,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     resendVerification,
     refreshProfile,
     isAdmin: profile?.role === 'admin' && !profile?.is_disabled,
+    isDispatcher: profile?.role === 'dispatcher' && !profile?.is_disabled,
     isPending: !!isPending,
     isSuspended: !!isSuspended,
     canUpload: !!canUpload,

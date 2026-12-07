@@ -42,7 +42,7 @@ export function LoginPage() {
       return;
     }
 
-    navigate(from ?? (role === 'admin' ? '/admin' : '/dashboard'));
+    navigate(from ?? (role === 'admin' ? '/admin' : role === 'dispatcher' ? '/dispatcher-portal' : '/dashboard'));
   };
 
   return (

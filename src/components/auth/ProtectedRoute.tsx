@@ -4,10 +4,8 @@ import type { ReactNode } from 'react';
 import { ShieldOff, Mail } from 'lucide-react';
 
 export function VerifyEmailRoute({ children }: { children: ReactNode }) {
-  // Email verification removed — redirect straight to dashboard
   return <Navigate to="/dashboard" replace />;
 }
-
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { session, profile, loading } = useAuth();
@@ -25,7 +23,6 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // Suspended users see a block page instead of dashboard
   if (profile?.status === 'suspended' || profile?.is_disabled) {
     return (
       <div className="min-h-screen bg-lane flex items-center justify-center p-6">
@@ -65,6 +62,27 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
 
+  if (profile?.role === 'dispatcher') {
+    return <Navigate to="/dispatcher-portal" replace />;
+  }
+
+  return <>{children}</>;
+}
+
+export function DispatcherRoute({ children }: { children: ReactNode }) {
+  const { isDispatcher, loading, session } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-lane">
+        <div className="w-8 h-8 border-2 border-signal border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!session) return <Navigate to="/login" replace />;
+  if (!isDispatcher) return <Navigate to="/dashboard" replace />;
+
   return <>{children}</>;
 }
 
@@ -86,7 +104,7 @@ export function AdminRoute({ children }: { children: ReactNode }) {
 }
 
 export function AuthRoute({ children }: { children: ReactNode }) {
-  const { session, loading, isAdmin } = useAuth();
+  const { session, loading, isAdmin, isDispatcher } = useAuth();
 
   if (loading) {
     return (
@@ -96,9 +114,8 @@ export function AuthRoute({ children }: { children: ReactNode }) {
     );
   }
 
-  // If already logged in → redirect to dashboard (no email check needed)
   if (session?.user) {
-    return <Navigate to={isAdmin ? '/admin' : '/dashboard'} replace />;
+    return <Navigate to={isAdmin ? '/admin' : isDispatcher ? '/dispatcher-portal' : '/dashboard'} replace />;
   }
 
   return <>{children}</>;

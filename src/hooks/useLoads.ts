@@ -85,13 +85,16 @@ function sortOpenLoads(list: Load[]): Load[] {
 }
 
 export function useLoads() {
-  const { user, refreshProfile } = useAuth();
+  const { user, profile, refreshProfile } = useAuth();
+  const isDispatcherUser = profile?.role === 'dispatcher' && Boolean(profile.owner_user_id);
+  const targetUserId = isDispatcherUser ? profile!.owner_user_id! : user?.id;
+  const scopedDispatcherId = isDispatcherUser ? (profile?.dispatcher_id ?? null) : null;
   const [loads, setLoads] = useState<Load[]>([]);
   const [allLoads, setAllLoads] = useState<Load[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchLoads = useCallback(async () => {
-    if (!user) {
+    if (!targetUserId) {
       setLoads([]);
       setAllLoads([]);
       setLoading(false);
@@ -99,13 +102,16 @@ export function useLoads() {
     }
     setLoading(true);
 
-    const metaMap = readLocalLoadMeta(user.id);
+    const metaMap = readLocalLoadMeta(targetUserId);
 
-    const { data: fullData, error: fullError } = await supabase
+    let query = supabase
       .from('loads')
       .select('*')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: true });
+      .eq('user_id', targetUserId);
+    if (scopedDispatcherId) {
+      query = query.eq('dispatcher_id', scopedDispatcherId);
+    }
+    const { data: fullData, error: fullError } = await query.order('created_at', { ascending: true });
 
     if (!fullError && fullData) {
       const mappedAll = fullData.map(r => mergeMeta(rowToLoad(r), metaMap));
@@ -116,25 +122,30 @@ export function useLoads() {
       setLoads(openLoads);
     }
     setLoading(false);
-  }, [user]);
+  }, [targetUserId, scopedDispatcherId]);
 
   useEffect(() => {
     fetchLoads();
   }, [fetchLoads]);
 
   const addLoad = useCallback(async (load: Load, source: 'extract' | 'manual' = 'extract') => {
-    if (!user) throw new Error('You must be signed in to add loads.');
+    if (!user || !targetUserId) throw new Error('You must be signed in to add loads.');
     const maxOrder = loads.reduce((m, l) => Math.max(m, l.sortOrder ?? 0), 0);
     const rawOrder = load.sortOrder ?? (maxOrder + 1);
     const nextSortOrder = Number.isFinite(rawOrder)
       ? Math.min(2_147_483_647, Math.max(0, Math.trunc(rawOrder)))
       : maxOrder + 1;
-    const loadWithOrder: Load = { ...load, sortOrder: nextSortOrder, invoiceId: null };
-    const fullRow = loadToRow(loadWithOrder, user.id, source);
+    const loadWithOrder: Load = {
+      ...load,
+      ...(scopedDispatcherId ? { dispatcherId: scopedDispatcherId } : {}),
+      sortOrder: nextSortOrder,
+      invoiceId: null,
+    };
+    const fullRow = loadToRow(loadWithOrder, targetUserId, source);
     let { data, error } = await supabase.from('loads').insert(fullRow).select().single();
 
     if (error && isMissingColumnError(error)) {
-      const baseRow = loadToBaseRow(loadWithOrder, user.id, source);
+      const baseRow = loadToBaseRow(loadWithOrder, targetUserId, source);
       const retry = await supabase.from('loads').insert(baseRow).select().single();
       data = retry.data;
       error = retry.error;
@@ -177,16 +188,16 @@ export function useLoads() {
     }
 
     return saved;
-  }, [user, loads, refreshProfile]);
+  }, [user, targetUserId, scopedDispatcherId, loads, refreshProfile]);
 
   const removeLoad = useCallback(async (id: string) => {
-    if (!user) return;
-    const { error } = await supabase.from('loads').delete().eq('id', id).eq('user_id', user.id);
+    if (!targetUserId) return;
+    const { error } = await supabase.from('loads').delete().eq('id', id).eq('user_id', targetUserId);
     if (error) throw new Error(error.message);
-    removeLocalLoadMeta(user.id, id);
+    removeLocalLoadMeta(targetUserId, id);
     setLoads(prev => prev.filter(l => l.id !== id));
     setAllLoads(prev => prev.filter(l => l.id !== id));
-  }, [user]);
+  }, [targetUserId]);
 
   const updateLoad = useCallback(async (id: string, updates: Partial<Load>) => {
     if (!user) return;
@@ -213,12 +224,12 @@ export function useLoads() {
     if ('dispatcherPaid' in updates) fullPatch.dispatcher_paid = updates.dispatcherPaid ?? false;
 
     let updatedRow: Record<string, unknown> | null = null;
-    if (Object.keys(fullPatch).length > 0) {
+    if (Object.keys(fullPatch).length > 0 && targetUserId) {
       let { data, error } = await supabase
         .from('loads')
         .update(fullPatch)
         .eq('id', id)
-        .eq('user_id', user.id)
+        .eq('user_id', targetUserId)
         .select()
         .single();
 
@@ -228,7 +239,7 @@ export function useLoads() {
             .from('loads')
             .update(basePatch)
             .eq('id', id)
-            .eq('user_id', user.id)
+            .eq('user_id', targetUserId)
             .select()
             .single();
           if (retry.error) throw new Error(retry.error.message);
@@ -253,8 +264,8 @@ export function useLoads() {
     if ('savedToRecord' in updates) metaUpdate.savedToRecord = updates.savedToRecord;
     if ('dispatcherPaid' in updates) metaUpdate.dispatcherPaid = updates.dispatcherPaid;
 
-    if (Object.keys(metaUpdate).length > 0) {
-      writeLocalLoadMeta(user.id, id, metaUpdate);
+    if (Object.keys(metaUpdate).length > 0 && targetUserId) {
+      writeLocalLoadMeta(targetUserId, id, metaUpdate);
     }
 
     const applyUpdate = (l: Load): Load => {
@@ -273,7 +284,7 @@ export function useLoads() {
       }
       return sortOpenLoads(next);
     });
-  }, [user, allLoads]);
+  }, [user, targetUserId, allLoads]);
 
   const reorderLoads = useCallback(async (orderedIds: string[]) => {
     if (!user || orderedIds.length === 0) return;

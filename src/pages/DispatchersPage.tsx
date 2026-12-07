@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { UserCheck, Plus, Edit2, Trash2, CheckCircle, X, Percent, DollarSign, Truck, Package, Check } from 'lucide-react';
 import type { Dispatcher, Load, CompanySettings, SavedCarrier } from '../types';
 import { calcDispatcherCommission, formatCurrency, formatDate } from '../lib/calc';
+import { supabase } from '../lib/supabase';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 interface DispatchersPageProps {
@@ -31,6 +32,9 @@ export function DispatchersPage({
   const [phone, setPhone] = useState('');
   const [payType, setPayType] = useState<'commission' | 'salary'>('commission');
   const [commissionPct, setCommissionPct] = useState('20');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedDispatcherId, setSelectedDispatcherId] = useState<string>('all');
   const [saving, setSaving] = useState(false);
@@ -49,30 +53,62 @@ export function DispatchersPage({
     if (!name.trim()) return;
     const pct = payType === 'salary' ? 0 : Math.max(0, Math.min(100, Number(commissionPct) || 0));
     setSaving(true);
+    setLoginError(null);
     try {
+      let targetDispId = editingId;
       if (editingId) {
         await onUpdateDispatcher(editingId, {
           name: name.trim(),
           phone: phone.trim(),
           payType,
           commissionPercentage: pct,
+          ...(loginEmail.trim() ? { loginEmail: loginEmail.trim().toLowerCase() } : {}),
         });
         setStatusMsg('Dispatcher updated.');
       } else {
-        await onAddDispatcher({
+        const created = await onAddDispatcher({
           name: name.trim(),
           phone: phone.trim(),
           payType,
           commissionPercentage: pct,
+          ...(loginEmail.trim() ? { loginEmail: loginEmail.trim().toLowerCase() } : {}),
         });
+        targetDispId = created.id;
         setStatusMsg('Dispatcher added.');
       }
+
+      if (loginEmail.trim() && loginPassword.trim() && targetDispId) {
+        const { data: { session } } = await supabase.auth.getSession();
+        const apiBase = import.meta.env.VITE_API_URL || '';
+        const res = await fetch(`${apiBase}/api/dispatchers/create-login`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+          },
+          body: JSON.stringify({
+            email: loginEmail.trim().toLowerCase(),
+            password: loginPassword,
+            dispatcherId: targetDispId,
+            dispatcherName: name.trim(),
+          }),
+        });
+        const json = await res.json().catch(() => ({ success: false, error: 'Failed to create login' }));
+        if (!json.success) {
+          setLoginError(json.error || 'Dispatcher saved, but login creation failed.');
+        } else {
+          setStatusMsg('Dispatcher & login account created!');
+        }
+      }
+
       setName('');
       setPhone('');
       setPayType('commission');
       setCommissionPct('20');
+      setLoginEmail('');
+      setLoginPassword('');
       setEditingId(null);
-      setTimeout(() => setStatusMsg(null), 2500);
+      setTimeout(() => setStatusMsg(null), 3500);
     } finally {
       setSaving(false);
     }
@@ -335,6 +371,39 @@ export function DispatchersPage({
             </div>
           )}
         </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-gray-100 dark:border-gray-800">
+          <div>
+            <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
+              Login Email (Optional — for Dispatcher Portal)
+            </label>
+            <input
+              type="email"
+              value={loginEmail}
+              onChange={e => setLoginEmail(e.target.value)}
+              placeholder="dispatcher@company.com"
+              className="w-full border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-2 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
+            />
+          </div>
+          <div>
+            <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
+              Login Password (Min 6 chars)
+            </label>
+            <input
+              type="password"
+              value={loginPassword}
+              onChange={e => setLoginPassword(e.target.value)}
+              placeholder="Assign password"
+              className="w-full border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-2 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
+            />
+          </div>
+        </div>
+
+        {loginError && (
+          <div className="text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            {loginError}
+          </div>
+        )}
 
         <div className="flex items-center gap-3">
           <button

@@ -322,6 +322,81 @@ app.delete('/api/admin/delete-user/:userId',
 );
 
 
+// Create login account for a company dispatcher
+app.post('/api/dispatchers/create-login',
+  requireAuth as express.RequestHandler,
+  async (req: AuthenticatedRequest, res) => {
+  try {
+    if (!SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_URL) {
+      res.status(500).json({
+        success: false,
+        error: 'SUPABASE_SERVICE_ROLE_KEY is not configured on the server (.env / Vercel).',
+      });
+      return;
+    }
+
+    if (req.userProfile?.role === 'dispatcher') {
+      res.status(403).json({ success: false, error: 'Dispatchers cannot create other accounts.' });
+      return;
+    }
+
+    const { email, password, dispatcherId, dispatcherName } = req.body as {
+      email?: string;
+      password?: string;
+      dispatcherId?: string;
+      dispatcherName?: string;
+    };
+
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail || !password || password.length < 6 || !dispatcherId) {
+      res.status(400).json({
+        success: false,
+        error: 'Valid email, password (min 6 chars), and dispatcherId are required.',
+      });
+      return;
+    }
+
+    const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
+      email: cleanEmail,
+      password,
+      email_confirm: true,
+      user_metadata: { full_name: dispatcherName || cleanEmail },
+    });
+
+    if (createErr || !created.user) {
+      res.status(400).json({ success: false, error: createErr?.message || 'Failed to create dispatcher login' });
+      return;
+    }
+
+    const { error: profileErr } = await adminClient
+      .from('profiles')
+      .update({
+        role: 'dispatcher',
+        status: 'approved',
+        owner_user_id: req.userId,
+        dispatcher_id: dispatcherId,
+      })
+      .eq('id', created.user.id);
+
+    if (profileErr) {
+      res.status(500).json({
+        success: false,
+        error: `Account created, but failed to link dispatcher profile (run 012_dispatcher_accounts.sql): ${profileErr.message}`,
+      });
+      return;
+    }
+
+    res.json({ success: true, userId: created.user.id, email: cleanEmail });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to create dispatcher login';
+    res.status(500).json({ success: false, error: message });
+  }
+});
+
 // User quota endpoint
 app.get('/api/user/quota', requireAuth as express.RequestHandler, (req: AuthenticatedRequest, res) => {
   const profile = req.userProfile;

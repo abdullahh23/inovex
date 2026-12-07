@@ -1,8 +1,9 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
-import { ProtectedRoute, AdminRoute, AuthRoute, VerifyEmailRoute } from './components/auth/ProtectedRoute';
+import { ProtectedRoute, AdminRoute, DispatcherRoute, AuthRoute, VerifyEmailRoute } from './components/auth/ProtectedRoute';
 import { UserLayout } from './layouts/UserLayout';
 import { AdminLayout } from './layouts/AdminLayout';
+import { DataProvider } from './contexts/DataContext';
 import { LoginPage } from './pages/auth/LoginPage';
 import { SignupPage } from './pages/auth/SignupPage';
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
@@ -16,6 +17,7 @@ import { SettingsRoute } from './pages/SettingsRoute';
 import { CarrierHistoryRoute } from './pages/CarrierHistoryRoute';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
+import { DispatcherPortalPage } from './pages/DispatcherPortalPage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 import { LandingPage } from './pages/LandingPage';
 
@@ -38,6 +40,17 @@ export function App() {
           <Route path="/settings"        element={<SettingsRoute />} />
           <Route path="/carrier-history" element={<CarrierHistoryRoute />} />
         </Route>
+
+        <Route
+          path="/dispatcher-portal"
+          element={
+            <DispatcherRoute>
+              <DataProvider>
+                <DispatcherPortalPage />
+              </DataProvider>
+            </DispatcherRoute>
+          }
+        />
 
         <Route element={<AdminRoute><AdminLayout /></AdminRoute>}>
           <Route path="/admin"       element={<AdminDashboardPage />} />

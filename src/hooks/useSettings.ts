@@ -79,7 +79,9 @@ function migrateLegacyCarriers(
 }
 
 export function useSettings() {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const targetUserId = profile?.role === 'dispatcher' && profile.owner_user_id ? profile.owner_user_id : user?.id;
+  const isDispatcherUser = profile?.role === 'dispatcher';
   const [company, setCompanyState] = useState<CompanySettings>(defaultCompany);
   const [carrier, setCarrierState] = useState<CarrierSettings>(defaultCarrier);
   const [savedCarriers, setSavedCarriers] = useState<SavedCarrier[]>([]);
@@ -88,7 +90,7 @@ export function useSettings() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!user) {
+    if (!targetUserId) {
       setCompanyState(defaultCompany);
       setCarrierState(defaultCarrier);
       setSavedCarriers([]);
@@ -102,7 +104,7 @@ export function useSettings() {
       const { data, error } = await supabase
         .from('user_settings')
         .select('company, carrier, saved_carriers, saved_dispatchers')
-        .eq('user_id', user.id)
+        .eq('user_id', targetUserId)
         .single();
 
       if (error && isMissingColumnError(error)) {
@@ -110,7 +112,7 @@ export function useSettings() {
         const { data: fallback } = await supabase
           .from('user_settings')
           .select('company, carrier, saved_carriers')
-          .eq('user_id', user.id)
+          .eq('user_id', targetUserId)
           .single();
         if (fallback) {
           const comp = { ...defaultCompany, ...(fallback.company as CompanySettings) };
@@ -121,7 +123,7 @@ export function useSettings() {
           setCarrierState({ ...carr, dispatchPercentage: carr.dispatchPercentage ?? comp.dispatchPercentage ?? 10 });
           setSavedCarriers(migratedCarriers);
         }
-        setSavedDispatchers(readLocalDispatchers(user.id));
+        setSavedDispatchers(readLocalDispatchers(targetUserId));
       } else if (data) {
         setHasDispatcherColumn(true);
         const comp = { ...defaultCompany, ...(data.company as CompanySettings) };
@@ -134,16 +136,16 @@ export function useSettings() {
         const dbDispatchers = (data as { saved_dispatchers?: Dispatcher[] }).saved_dispatchers;
         if (Array.isArray(dbDispatchers) && dbDispatchers.length > 0) {
           setSavedDispatchers(dbDispatchers);
-          writeLocalDispatchers(user.id, dbDispatchers);
+          writeLocalDispatchers(targetUserId, dbDispatchers);
         } else {
-          setSavedDispatchers(dbDispatchers ?? readLocalDispatchers(user.id));
+          setSavedDispatchers(dbDispatchers ?? readLocalDispatchers(targetUserId));
         }
       } else {
-        setSavedDispatchers(readLocalDispatchers(user.id));
+        setSavedDispatchers(readLocalDispatchers(targetUserId));
       }
       setLoading(false);
     })();
-  }, [user]);
+  }, [targetUserId, user]);
 
   const persist = useCallback(
     async (
@@ -152,7 +154,7 @@ export function useSettings() {
       carriers?: SavedCarrier[],
       dispatchers?: Dispatcher[]
     ) => {
-      if (!user) return;
+      if (!user || isDispatcherUser) return;
       const nextDispatchers = dispatchers ?? savedDispatchers;
       writeLocalDispatchers(user.id, nextDispatchers);
 

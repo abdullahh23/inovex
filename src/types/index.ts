@@ -62,6 +62,7 @@ export interface Dispatcher {
   name: string;
   phone?: string;
   email?: string;
+  loginEmail?: string;
   payType?: 'commission' | 'salary';
   commissionPercentage: number;
 }
