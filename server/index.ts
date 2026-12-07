@@ -321,8 +321,91 @@ app.delete('/api/admin/delete-user/:userId',
   }
 );
 
+/**
+ * PUT /api/admin/update-user-credentials/:userId
+ * Allows super-admin to update/set a user's email and/or password.
+ * Updating in-place + revoking global sessions ensures old credentials stop working immediately.
+ */
+app.put('/api/admin/update-user-credentials/:userId',
+  requireAuth as express.RequestHandler,
+  async (req: AuthenticatedRequest, res) => {
+    if (req.userProfile?.role !== 'admin') {
+      res.status(403).json({ success: false, error: 'Forbidden' });
+      return;
+    }
 
-// Create login account for a company dispatcher
+    if (!SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_URL) {
+      res.status(500).json({ success: false, error: 'Service role key not configured on server.' });
+      return;
+    }
+
+    const userId = String(req.params.userId);
+    const { email, password } = req.body as { email?: string; password?: string };
+    const cleanEmail = email?.trim().toLowerCase() || '';
+    const cleanPassword = password?.trim() || '';
+
+    if (!cleanEmail && !cleanPassword) {
+      res.status(400).json({ success: false, error: 'Provide a new email or password.' });
+      return;
+    }
+    if (cleanPassword && cleanPassword.length < 6) {
+      res.status(400).json({ success: false, error: 'Password must be at least 6 characters.' });
+      return;
+    }
+
+    try {
+      const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+
+      const authPayload: { email?: string; email_confirm?: boolean; password?: string } = {};
+      if (cleanEmail) {
+        authPayload.email = cleanEmail;
+        authPayload.email_confirm = true;
+      }
+      if (cleanPassword) {
+        authPayload.password = cleanPassword;
+      }
+
+      const { error: authError } = await adminClient.auth.admin.updateUserById(userId, authPayload);
+      if (authError) {
+        res.status(400).json({ success: false, error: authError.message });
+        return;
+      }
+
+      if (cleanEmail) {
+        const { data: prof } = await adminClient
+          .from('profiles')
+          .update({ email: cleanEmail })
+          .eq('id', userId)
+          .select('dispatcher_id')
+          .maybeSingle();
+
+        if (prof?.dispatcher_id) {
+          await adminClient
+            .from('dispatchers')
+            .update({ login_email: cleanEmail })
+            .eq('id', prof.dispatcher_id);
+        }
+      }
+
+      // Revoke existing sessions so old credentials/tokens cannot be reused
+      try {
+        await adminClient.auth.admin.signOut(userId, 'global');
+      } catch {
+        // Ignore if signOut is unsupported by current Supabase auth version
+      }
+
+      res.json({ success: true, email: cleanEmail || undefined });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update credentials';
+      res.status(500).json({ success: false, error: msg });
+    }
+  }
+);
+
+
+// Create or update login account for a company dispatcher
 app.post('/api/dispatchers/create-login',
   requireAuth as express.RequestHandler,
   async (req: AuthenticatedRequest, res) => {
@@ -348,10 +431,18 @@ app.post('/api/dispatchers/create-login',
     };
 
     const cleanEmail = (email || '').trim().toLowerCase();
-    if (!cleanEmail || !password || password.length < 6 || !dispatcherId) {
+    const cleanPassword = (password || '').trim();
+    if (!dispatcherId || (!cleanEmail && !cleanPassword)) {
       res.status(400).json({
         success: false,
-        error: 'Valid email, password (min 6 chars), and dispatcherId are required.',
+        error: 'Dispatcher ID and email or password are required.',
+      });
+      return;
+    }
+    if (cleanPassword && cleanPassword.length < 6) {
+      res.status(400).json({
+        success: false,
+        error: 'Password must be at least 6 characters.',
       });
       return;
     }
@@ -360,44 +451,95 @@ app.post('/api/dispatchers/create-login',
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
+    // Check if this dispatcher already has a linked auth profile under this owner
+    const { data: linkedProfiles } = await adminClient
+      .from('profiles')
+      .select('id, email')
+      .eq('dispatcher_id', dispatcherId)
+      .eq('owner_user_id', req.userId!);
+
     let targetAuthUserId: string | null = null;
-    const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
-      email: cleanEmail,
-      password,
-      email_confirm: true,
-      user_metadata: { full_name: dispatcherName || cleanEmail },
-    });
+    let resolvedEmail = cleanEmail;
 
-    if (created?.user) {
-      targetAuthUserId = created.user.id;
+    if (linkedProfiles && linkedProfiles.length > 0) {
+      // Update the existing linked auth account in-place so old email/password stop working immediately
+      const primary = linkedProfiles[0];
+      targetAuthUserId = String(primary.id);
+      resolvedEmail = cleanEmail || String(primary.email || '').toLowerCase();
+
+      const updatePayload: { email?: string; email_confirm?: boolean; password?: string } = {};
+      if (cleanEmail && cleanEmail !== String(primary.email || '').toLowerCase()) {
+        updatePayload.email = cleanEmail;
+        updatePayload.email_confirm = true;
+      }
+      if (cleanPassword) {
+        updatePayload.password = cleanPassword;
+      }
+
+      if (Object.keys(updatePayload).length > 0) {
+        const { error: updErr } = await adminClient.auth.admin.updateUserById(targetAuthUserId, updatePayload);
+        if (updErr) {
+          res.status(400).json({ success: false, error: updErr.message });
+          return;
+        }
+      }
+
+      // Suspend & unlink any stale duplicate profiles that were previously attached to this dispatcher
+      if (linkedProfiles.length > 1) {
+        const staleIds = linkedProfiles.slice(1).map(p => String(p.id));
+        await adminClient
+          .from('profiles')
+          .update({ role: 'user', status: 'suspended', owner_user_id: null, dispatcher_id: null })
+          .in('id', staleIds);
+      }
     } else {
-      // If user already exists, look up by email and update password + link as dispatcher
-      const { data: existingProfile } = await adminClient
-        .from('profiles')
-        .select('id')
-        .eq('email', cleanEmail)
-        .maybeSingle();
-
-      if (!existingProfile?.id) {
-        res.status(400).json({ success: false, error: createErr?.message || 'Failed to create dispatcher login' });
+      // No existing linked account yet — require both email and password
+      if (!cleanEmail || !cleanPassword) {
+        res.status(400).json({
+          success: false,
+          error: 'Valid email and password (min 6 chars) are required to create a new login.',
+        });
         return;
       }
 
-      const existingId = String(existingProfile.id);
-      targetAuthUserId = existingId;
-      const { error: updAuthErr } = await adminClient.auth.admin.updateUserById(existingId, {
-        password,
+      const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
+        email: cleanEmail,
+        password: cleanPassword,
         email_confirm: true,
+        user_metadata: { full_name: dispatcherName || cleanEmail },
       });
-      if (updAuthErr) {
-        res.status(400).json({ success: false, error: updAuthErr.message });
-        return;
+
+      if (created?.user) {
+        targetAuthUserId = created.user.id;
+      } else {
+        const { data: existingProfile } = await adminClient
+          .from('profiles')
+          .select('id')
+          .eq('email', cleanEmail)
+          .maybeSingle();
+
+        if (!existingProfile?.id) {
+          res.status(400).json({ success: false, error: createErr?.message || 'Failed to create dispatcher login' });
+          return;
+        }
+
+        const existingId = String(existingProfile.id);
+        targetAuthUserId = existingId;
+        const { error: updAuthErr } = await adminClient.auth.admin.updateUserById(existingId, {
+          password: cleanPassword,
+          email_confirm: true,
+        });
+        if (updAuthErr) {
+          res.status(400).json({ success: false, error: updAuthErr.message });
+          return;
+        }
       }
     }
 
     const { error: profileErr } = await adminClient
       .from('profiles')
       .update({
+        ...(resolvedEmail ? { email: resolvedEmail } : {}),
         role: 'dispatcher',
         status: 'approved',
         owner_user_id: req.userId,
@@ -408,12 +550,25 @@ app.post('/api/dispatchers/create-login',
     if (profileErr) {
       res.status(500).json({
         success: false,
-        error: `Account created, but failed to link dispatcher profile (run 012_dispatcher_accounts.sql): ${profileErr.message}`,
+        error: `Account updated, but failed to link dispatcher profile (run 012_dispatcher_accounts.sql): ${profileErr.message}`,
       });
       return;
     }
 
-    res.json({ success: true, userId: targetAuthUserId, email: cleanEmail });
+    if (resolvedEmail) {
+      await adminClient
+        .from('dispatchers')
+        .update({ login_email: resolvedEmail })
+        .eq('id', dispatcherId);
+    }
+
+    try {
+      await adminClient.auth.admin.signOut(targetAuthUserId, 'global');
+    } catch {
+      // Ignore if signOut is unsupported
+    }
+
+    res.json({ success: true, userId: targetAuthUserId, email: resolvedEmail });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to create dispatcher login';
     res.status(500).json({ success: false, error: message });

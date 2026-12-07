@@ -6,6 +6,7 @@ import { useAppLoads, useAppSettings } from '../contexts/DataContext';
 import { UploadZone } from '../components/UploadZone';
 import { ManualLoadModal } from '../components/loads/ManualLoadModal';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { MonthFilterBar, getLoadMonthKey } from '../components/MonthFilterBar';
 import { calcDispatcherCommission, formatCurrency, formatDate, generateId } from '../lib/calc';
 import type { Load, SavedCarrier } from '../types';
 
@@ -21,6 +22,7 @@ export function DispatcherPortalPage() {
   );
 
   const [selectedDriverId, setSelectedDriverId] = useState<string>('');
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [manualOpen, setManualOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -75,12 +77,17 @@ export function DispatcherPortalPage() {
     setTimeout(() => setNotice(null), 3500);
   };
 
+  const visibleLoads = useMemo(
+    () => (selectedMonth === 'all' ? allLoads : allLoads.filter(l => getLoadMonthKey(l) === selectedMonth)),
+    [allLoads, selectedMonth]
+  );
+
   const summary = useMemo(() => {
     let gross = 0;
     let earned = 0;
     let paid = 0;
     let unpaid = 0;
-    for (const l of allLoads) {
+    for (const l of visibleLoads) {
       gross += Number(l.grossAmount) || 0;
       if (!isSalary) {
         const compPct = l.companyDispatchPct ?? defaultCompanyPct;
@@ -91,8 +98,8 @@ export function DispatcherPortalPage() {
         else unpaid += dispatcherPay;
       }
     }
-    return { count: allLoads.length, gross, earned, paid, unpaid };
-  }, [allLoads, isSalary, defaultCompanyPct, myPct]);
+    return { count: visibleLoads.length, gross, earned, paid, unpaid };
+  }, [visibleLoads, isSalary, defaultCompanyPct, myPct]);
 
   const handleLogout = async () => {
     await signOut();
@@ -140,6 +147,13 @@ export function DispatcherPortalPage() {
             <span>{notice}</span>
           </div>
         )}
+
+        {/* Month Filter */}
+        <MonthFilterBar
+          loads={allLoads}
+          selectedMonth={selectedMonth}
+          onSelectMonth={setSelectedMonth}
+        />
 
         {/* Summary Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -239,13 +253,15 @@ export function DispatcherPortalPage() {
         {/* My Booked Loads Excel-Style Table */}
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg shadow-panel overflow-hidden">
           <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800">
-            <h2 className="text-sm font-semibold">My Booked Loads ({allLoads.length})</h2>
+            <h2 className="text-sm font-semibold">My Booked Loads ({visibleLoads.length})</h2>
             <p className="text-xs text-steel mt-0.5">Green rows are Paid by company; Red rows are Unpaid.</p>
           </div>
 
-          {allLoads.length === 0 ? (
+          {visibleLoads.length === 0 ? (
             <div className="text-center py-12 text-steel text-sm">
-              No booked loads yet. Upload a rate confirmation or add a load manually above.
+              {allLoads.length === 0
+                ? 'No booked loads yet. Upload a rate confirmation or add a load manually above.'
+                : 'No loads in the selected month.'}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -264,7 +280,7 @@ export function DispatcherPortalPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                  {allLoads.map(load => {
+                  {visibleLoads.map(load => {
                     const isEditingRow = editingLoadId === load.id;
                     const activeObj = isEditingRow ? { ...load, ...editLoadForm } : load;
                     const drv = (savedCarriers ?? []).find(

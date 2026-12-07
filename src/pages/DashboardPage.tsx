@@ -8,6 +8,7 @@ import { TotalsBar } from '../components/TotalsBar';
 import { ManualLoadModal } from '../components/loads/ManualLoadModal';
 import { MotivationalSlider } from '../components/MotivationalSlider';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { MonthFilterBar, getLoadMonthKey } from '../components/MonthFilterBar';
 import type { Load, CompanySettings, CarrierSettings, SavedCarrier, Dispatcher } from '../types';
 import type { Profile } from '../lib/supabase';
 import { calcTotals } from '../lib/calc';
@@ -67,6 +68,7 @@ export function DashboardPage({
   }, [savedCarriers, carrier]);
 
   const [selectedDriverId, setSelectedDriverId] = useState<string>(activeDriver?.id || '');
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
 
   useEffect(() => {
     if (activeDriver?.id) {
@@ -75,6 +77,10 @@ export function DashboardPage({
   }, [activeDriver?.id]);
 
   const queueLoads = useMemo(() => loads.filter(l => !l.savedToRecord), [loads]);
+  const visibleQueueLoads = useMemo(
+    () => (selectedMonth === 'all' ? queueLoads : queueLoads.filter(l => getLoadMonthKey(l) === selectedMonth)),
+    [queueLoads, selectedMonth]
+  );
   const savedRecordCount = useMemo(() => loads.filter(l => l.savedToRecord).length, [loads]);
 
   const targetLoad = useMemo(
@@ -92,17 +98,17 @@ export function DashboardPage({
     10;
 
   const { totalGrossRevenue, dispatchFee, displayDispatchPct } = useMemo(() => {
-    const gross = queueLoads.reduce((sum, l) => sum + (l.grossAmount || 0), 0);
-    const fee = queueLoads.reduce((sum, l) => {
+    const gross = visibleQueueLoads.reduce((sum, l) => sum + (l.grossAmount || 0), 0);
+    const fee = visibleQueueLoads.reduce((sum, l) => {
       const pct = l.companyDispatchPct ?? effectiveDispatchPct;
       return sum + (l.grossAmount || 0) * (pct / 100);
     }, 0);
     const pct =
-      queueLoads.length > 0
-        ? queueLoads[0].companyDispatchPct ?? effectiveDispatchPct
+      visibleQueueLoads.length > 0
+        ? visibleQueueLoads[0].companyDispatchPct ?? effectiveDispatchPct
         : effectiveDispatchPct;
     return { totalGrossRevenue: gross, dispatchFee: fee, displayDispatchPct: pct };
-  }, [queueLoads, effectiveDispatchPct]);
+  }, [visibleQueueLoads, effectiveDispatchPct]);
 
   const loadInvoiceStats = useCallback(async () => {
     if (!profile) return;
@@ -626,12 +632,17 @@ export function DashboardPage({
         </div>
       </div>
 
-      {/* ── Stats Cards ── */}
+      {/* ── Month Filter + Stats Cards ── */}
+      <MonthFilterBar
+        loads={queueLoads}
+        selectedMonth={selectedMonth}
+        onSelectMonth={setSelectedMonth}
+      />
       <TotalsBar
         totalGrossRevenue={totalGrossRevenue}
         dispatchFee={dispatchFee}
         dispatchPercentage={displayDispatchPct}
-        loadCount={queueLoads.length}
+        loadCount={visibleQueueLoads.length}
         totalPaid={totalPaid}
         totalUnpaid={totalUnpaid}
       />
@@ -643,7 +654,7 @@ export function DashboardPage({
             <h2 className="text-sm font-semibold text-ink dark:text-gray-100">
               Open Loads Queue
               <span className="ml-2 text-xs font-medium text-steel bg-lane px-2 py-0.5 rounded">
-                {queueLoads.length}
+                {visibleQueueLoads.length}
               </span>
             </h2>
             {savedRecordCount > 0 && (
@@ -688,7 +699,7 @@ export function DashboardPage({
         </div>
         <div className="p-5">
           <LoadTable
-            loads={queueLoads}
+            loads={visibleQueueLoads}
             savedCarriers={savedCarriers}
             savedDispatchers={savedDispatchers}
             companyDispatchPct={company.dispatchPercentage}

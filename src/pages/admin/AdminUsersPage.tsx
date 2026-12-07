@@ -14,10 +14,11 @@ import {
   type LicenseKeyRecord
 } from '../../lib/invoices';
 import { useAuth } from '../../contexts/AuthContext';
+import { supabase } from '../../lib/supabase';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import {
   AlertCircle, RefreshCw, Search, CheckCircle, XCircle, Edit3, Save, FileUp, PenLine, Trash2,
-  Key, Plus, Copy, Check, ShieldAlert, Laptop, Users as UsersIcon, Clock
+  Key, KeyRound, Plus, Copy, Check, ShieldAlert, Laptop, Users as UsersIcon, Clock, X
 } from 'lucide-react';
 
 type AdminUser = Awaited<ReturnType<typeof fetchAdminUsers>>[number];
@@ -36,6 +37,14 @@ export function AdminUsersPage() {
   const [limitValues, setLimitValues] = useState<Record<string, string>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Edit User Credentials Modal state
+  const [credTargetUser, setCredTargetUser] = useState<AdminUser | null>(null);
+  const [credEmail, setCredEmail] = useState('');
+  const [credPassword, setCredPassword] = useState('');
+  const [savingCred, setSavingCred] = useState(false);
+  const [credError, setCredError] = useState<string | null>(null);
+  const [credSuccess, setCredSuccess] = useState<string | null>(null);
 
   // Desktop License Keys state
   const [keys, setKeys] = useState<LicenseKeyRecord[]>([]);
@@ -88,6 +97,65 @@ export function AdminUsersPage() {
   const handleApprove = async (userId: string) => {
     try { await approveUser(userId, user?.id ?? ''); loadUsers(); }
     catch (e) { setUserError(e instanceof Error ? e.message : 'Approve failed.'); }
+  };
+
+  const openCredModal = (target: AdminUser) => {
+    setCredTargetUser(target);
+    setCredEmail(target.email || '');
+    setCredPassword('');
+    setCredError(null);
+    setCredSuccess(null);
+  };
+
+  const handleSaveCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credTargetUser) return;
+    const cleanEmail = credEmail.trim().toLowerCase();
+    const cleanPassword = credPassword.trim();
+    const emailChanged = cleanEmail && cleanEmail !== (credTargetUser.email || '').toLowerCase();
+
+    if (!emailChanged && !cleanPassword) {
+      setCredError('Enter a new email or password to update.');
+      return;
+    }
+    if (cleanPassword && cleanPassword.length < 6) {
+      setCredError('Password must be at least 6 characters.');
+      return;
+    }
+
+    setSavingCred(true);
+    setCredError(null);
+    setCredSuccess(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const apiBase = import.meta.env.VITE_API_URL || '';
+      const res = await fetch(`${apiBase}/api/admin/update-user-credentials/${credTargetUser.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({
+          ...(emailChanged ? { email: cleanEmail } : {}),
+          ...(cleanPassword ? { password: cleanPassword } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => ({ success: false, error: 'Failed to update credentials' }));
+      if (!json.success) {
+        setCredError(json.error || 'Failed to update credentials');
+        return;
+      }
+      setCredSuccess('Updated! Old email/password can no longer access this account.');
+      loadUsers();
+      setTimeout(() => {
+        setCredTargetUser(null);
+        setCredSuccess(null);
+      }, 1200);
+    } catch (err) {
+      setCredError(err instanceof Error ? err.message : 'Failed to update credentials');
+    } finally {
+      setSavingCred(false);
+    }
   };
 
   const handleDeleteUser = async (userId: string) => {
@@ -432,6 +500,13 @@ export function AdminUsersPage() {
                             {u.status === 'suspended' && (
                               <button onClick={() => handleApprove(u.id)} className="px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 rounded-lg font-bold text-[10px]">Re-Activate</button>
                             )}
+                            <button
+                              onClick={() => openCredModal(u)}
+                              className="p-1 text-steel/60 hover:text-signal rounded-lg"
+                              title="Set / Update Email & Password"
+                            >
+                              <KeyRound size={13} />
+                            </button>
                             {u.role !== 'admin' && (
                               confirmDeleteId === u.id ? (
                                 <div className="flex items-center gap-1">
@@ -666,6 +741,72 @@ export function AdminUsersPage() {
                   className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-md disabled:opacity-50"
                 >
                   {generating ? 'Generating...' : 'Generate Key'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit User Email & Password */}
+      {credTargetUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-signal" />
+                <h2 className="text-base font-bold text-slate-900">Update Email &amp; Password</h2>
+              </div>
+              <button onClick={() => setCredTargetUser(null)} className="text-slate-400 hover:text-slate-600 p-1">
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveCredentials} className="p-6 space-y-4 text-xs">
+              <div className="text-slate-500">
+                Account: <strong className="text-slate-800">{credTargetUser.full_name || credTargetUser.email}</strong>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-600 mb-1">Email Address</label>
+                <input
+                  type="email"
+                  required
+                  value={credEmail}
+                  onChange={e => setCredEmail(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-slate-50 focus:outline-none focus:border-signal text-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-600 mb-1">
+                  New Password <span className="font-normal text-slate-400">(leave blank to keep current, min 6 chars)</span>
+                </label>
+                <input
+                  type="password"
+                  value={credPassword}
+                  onChange={e => setCredPassword(e.target.value)}
+                  placeholder="Enter new password"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-slate-50 focus:outline-none focus:border-signal text-slate-800"
+                />
+              </div>
+              {credError && (
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 font-medium">{credError}</div>
+              )}
+              {credSuccess && (
+                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">{credSuccess}</div>
+              )}
+              <div className="pt-2 flex justify-end gap-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setCredTargetUser(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCred}
+                  className="px-4 py-2 rounded-xl bg-signal text-white font-bold hover:bg-signal/90 disabled:opacity-50"
+                >
+                  {savingCred ? 'Updating...' : 'Save Credentials'}
                 </button>
               </div>
             </form>

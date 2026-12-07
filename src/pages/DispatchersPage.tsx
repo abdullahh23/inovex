@@ -4,6 +4,7 @@ import type { Dispatcher, Load, CompanySettings, SavedCarrier } from '../types';
 import { calcDispatcherCommission, formatCurrency, formatDate } from '../lib/calc';
 import { supabase } from '../lib/supabase';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { MonthFilterBar, getLoadMonthKey } from '../components/MonthFilterBar';
 
 interface DispatchersPageProps {
   dispatchers: Dispatcher[];
@@ -45,6 +46,7 @@ export function DispatchersPage({
   const [editLoadForm, setEditLoadForm] = useState<Partial<Load>>({});
   const [deleteLoadTarget, setDeleteLoadTarget] = useState<Load | null>(null);
   const [selectedLoadIds, setSelectedLoadIds] = useState<Set<string>>(new Set());
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
 
   const defaultCompanyPct = Number(company.dispatchPercentage) || 10;
 
@@ -77,7 +79,17 @@ export function DispatchersPage({
         setStatusMsg('Dispatcher added.');
       }
 
-      if (loginEmail.trim() && loginPassword.trim() && targetDispId) {
+      const cleanEmail = loginEmail.trim().toLowerCase();
+      const cleanPassword = loginPassword.trim();
+      const editingDisp = editingId ? dispatchers.find(d => d.id === editingId) : undefined;
+      const shouldSyncLogin =
+        Boolean(targetDispId) &&
+        ((!editingId && Boolean(cleanEmail && cleanPassword)) ||
+          (Boolean(editingId) &&
+            (Boolean(cleanPassword) ||
+              (Boolean(cleanEmail) && cleanEmail !== (editingDisp?.loginEmail || '').toLowerCase()))));
+
+      if (shouldSyncLogin && targetDispId) {
         const { data: { session } } = await supabase.auth.getSession();
         const apiBase = import.meta.env.VITE_API_URL || '';
         const res = await fetch(`${apiBase}/api/dispatchers/create-login`, {
@@ -87,17 +99,17 @@ export function DispatchersPage({
             ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
           },
           body: JSON.stringify({
-            email: loginEmail.trim().toLowerCase(),
-            password: loginPassword,
+            ...(cleanEmail ? { email: cleanEmail } : {}),
+            ...(cleanPassword ? { password: cleanPassword } : {}),
             dispatcherId: targetDispId,
             dispatcherName: name.trim(),
           }),
         });
-        const json = await res.json().catch(() => ({ success: false, error: 'Failed to create login' }));
+        const json = await res.json().catch(() => ({ success: false, error: 'Failed to update login' }));
         if (!json.success) {
-          setLoginError(json.error || 'Dispatcher saved, but login creation failed.');
+          setLoginError(json.error || 'Dispatcher saved, but login update failed.');
         } else {
-          setStatusMsg('Dispatcher & login account created!');
+          setStatusMsg(editingId ? 'Dispatcher & login credentials updated!' : 'Dispatcher & login account created!');
         }
       }
 
@@ -120,6 +132,9 @@ export function DispatchersPage({
     setPhone(d.phone || '');
     setPayType(d.payType || 'commission');
     setCommissionPct(String(d.commissionPercentage));
+    setLoginEmail(d.loginEmail || '');
+    setLoginPassword('');
+    setLoginError(null);
   };
 
   const cancelEdit = () => {
@@ -128,6 +143,9 @@ export function DispatchersPage({
     setPhone('');
     setPayType('commission');
     setCommissionPct('20');
+    setLoginEmail('');
+    setLoginPassword('');
+    setLoginError(null);
   };
 
   const dispatcherById = useMemo(() => {
@@ -157,15 +175,20 @@ export function DispatchersPage({
     return { compPct, dispPct, companyFee, dispatcherPay, isSalary };
   };
 
-  // Loads belonging to dispatchers
+  const monthFilteredLoads = useMemo(
+    () => (selectedMonth === 'all' ? allLoads : allLoads.filter(l => getLoadMonthKey(l) === selectedMonth)),
+    [allLoads, selectedMonth]
+  );
+
+  // Loads belonging to dispatchers (within selected month)
   const assignedLoads = useMemo(
-    () => allLoads.filter(l => Boolean(l.dispatcherId || l.dispatcherName)),
-    [allLoads]
+    () => monthFilteredLoads.filter(l => Boolean(l.dispatcherId || l.dispatcherName)),
+    [monthFilteredLoads]
   );
 
   const unassignedLoads = useMemo(
-    () => allLoads.filter(l => !l.dispatcherId && !l.dispatcherName),
-    [allLoads]
+    () => monthFilteredLoads.filter(l => !l.dispatcherId && !l.dispatcherName),
+    [monthFilteredLoads]
   );
 
   const visibleLoads = useMemo(() => {
@@ -387,13 +410,13 @@ export function DispatchersPage({
           </div>
           <div>
             <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
-              Login Password (Min 6 chars)
+              {editingId ? 'New Password (Optional — leave blank to keep current)' : 'Login Password (Min 6 chars)'}
             </label>
             <input
               type="password"
               value={loginPassword}
               onChange={e => setLoginPassword(e.target.value)}
-              placeholder="Assign password"
+              placeholder={editingId ? 'Enter new password to reset' : 'Assign password'}
               className="w-full border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-2 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
             />
           </div>
@@ -487,6 +510,11 @@ export function DispatchersPage({
                       </span>
                     </div>
                     {disp.phone && <div className="text-xs text-steel mt-0.5">{disp.phone}</div>}
+                    {disp.loginEmail && (
+                      <div className="text-[11px] text-signal font-medium mt-0.5 truncate max-w-[200px]" title={disp.loginEmail}>
+                        {disp.loginEmail}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
                     <button
@@ -529,6 +557,16 @@ export function DispatchersPage({
           })}
         </div>
       </section>
+
+      {/* Month Filter */}
+      <MonthFilterBar
+        loads={allLoads}
+        selectedMonth={selectedMonth}
+        onSelectMonth={month => {
+          setSelectedMonth(month);
+          setSelectedLoadIds(new Set());
+        }}
+      />
 
       {/* Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
