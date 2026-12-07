@@ -29,6 +29,7 @@ export function DispatchersPage({
 }: DispatchersPageProps) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [payType, setPayType] = useState<'commission' | 'salary'>('commission');
   const [commissionPct, setCommissionPct] = useState('20');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedDispatcherId, setSelectedDispatcherId] = useState<string>('all');
@@ -46,13 +47,14 @@ export function DispatchersPage({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const pct = Math.max(0, Math.min(100, Number(commissionPct) || 0));
+    const pct = payType === 'salary' ? 0 : Math.max(0, Math.min(100, Number(commissionPct) || 0));
     setSaving(true);
     try {
       if (editingId) {
         await onUpdateDispatcher(editingId, {
           name: name.trim(),
           phone: phone.trim(),
+          payType,
           commissionPercentage: pct,
         });
         setStatusMsg('Dispatcher updated.');
@@ -60,12 +62,14 @@ export function DispatchersPage({
         await onAddDispatcher({
           name: name.trim(),
           phone: phone.trim(),
+          payType,
           commissionPercentage: pct,
         });
         setStatusMsg('Dispatcher added.');
       }
       setName('');
       setPhone('');
+      setPayType('commission');
       setCommissionPct('20');
       setEditingId(null);
       setTimeout(() => setStatusMsg(null), 2500);
@@ -78,6 +82,7 @@ export function DispatchersPage({
     setEditingId(d.id);
     setName(d.name);
     setPhone(d.phone || '');
+    setPayType(d.payType || 'commission');
     setCommissionPct(String(d.commissionPercentage));
   };
 
@@ -85,6 +90,7 @@ export function DispatchersPage({
     setEditingId(null);
     setName('');
     setPhone('');
+    setPayType('commission');
     setCommissionPct('20');
   };
 
@@ -103,13 +109,16 @@ export function DispatchersPage({
   // Helper to resolve effective dispatcher % & driver/company % for a load
   const getLoadMetrics = (load: Load) => {
     const disp = load.dispatcherId ? dispatcherById.get(load.dispatcherId) : undefined;
+    const isSalary = disp?.payType === 'salary';
     const drv = load.driverId
       ? driverById.get(load.driverId)
       : savedCarriers.find(c => c.carrierName === load.driverName);
     const compPct = load.companyDispatchPct ?? drv?.dispatchPercentage ?? defaultCompanyPct;
-    const dispPct = load.dispatcherCommissionPct ?? disp?.commissionPercentage ?? 0;
-    const { companyFee, dispatcherPay } = calcDispatcherCommission(load.grossAmount, compPct, dispPct);
-    return { compPct, dispPct, companyFee, dispatcherPay };
+    const dispPct = isSalary ? 0 : (load.dispatcherCommissionPct ?? disp?.commissionPercentage ?? 0);
+    const { companyFee, dispatcherPay } = isSalary
+      ? { companyFee: +(Math.max(0, Number(load.grossAmount) || 0) * (compPct / 100)).toFixed(2), dispatcherPay: 0 }
+      : calcDispatcherCommission(load.grossAmount, compPct, dispPct);
+    return { compPct, dispPct, companyFee, dispatcherPay, isSalary };
   };
 
   // Loads belonging to dispatchers
@@ -263,7 +272,7 @@ export function DispatchersPage({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
               Dispatcher Name *
@@ -291,25 +300,40 @@ export function DispatchersPage({
           </div>
           <div>
             <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
-              Commission % (of Company Fee)
+              Pay Type *
             </label>
-            <div className="relative">
-              <input
-                type="number"
-                min="0"
-                max="100"
-                step="0.5"
-                value={commissionPct}
-                onChange={e => setCommissionPct(e.target.value)}
-                className="w-full border border-gray-200 dark:border-gray-700 rounded-lg pl-4 pr-9 py-2.5 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
-              />
-              <Percent size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-steel" />
-            </div>
-            <p className="text-[11px] text-steel mt-1">
-              Example: $1,000 load × {defaultCompanyPct}% company fee = {formatCurrency(1000 * (defaultCompanyPct / 100))} → {commissionPct || 0}% ={' '}
-              {formatCurrency(calcDispatcherCommission(1000, defaultCompanyPct, Number(commissionPct) || 0).dispatcherPay)}
-            </p>
+            <select
+              value={payType}
+              onChange={e => setPayType(e.target.value as 'commission' | 'salary')}
+              className="w-full border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-2.5 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
+            >
+              <option value="commission">Commission Based (%)</option>
+              <option value="salary">Salary Based (No %)</option>
+            </select>
           </div>
+          {payType === 'commission' && (
+            <div>
+              <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
+                Commission % (of Company Fee)
+              </label>
+              <div className="relative">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  value={commissionPct}
+                  onChange={e => setCommissionPct(e.target.value)}
+                  className="w-full border border-gray-200 dark:border-gray-700 rounded-lg pl-4 pr-9 py-2.5 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
+                />
+                <Percent size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-steel" />
+              </div>
+              <p className="text-[11px] text-steel mt-1">
+                Example: $1,000 load × {defaultCompanyPct}% = {formatCurrency(1000 * (defaultCompanyPct / 100))} → {commissionPct || 0}% ={' '}
+                {formatCurrency(calcDispatcherCommission(1000, defaultCompanyPct, Number(commissionPct) || 0).dispatcherPay)}
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
@@ -385,8 +409,12 @@ export function DispatchersPage({
                   <div>
                     <div className="flex items-center gap-2">
                       <h3 className="font-bold text-ink dark:text-gray-100 text-sm">{disp.name}</h3>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-signal border border-blue-100">
-                        {disp.commissionPercentage}%
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                        disp.payType === 'salary'
+                          ? 'bg-gray-100 text-steel border-gray-200'
+                          : 'bg-blue-50 text-signal border-blue-100'
+                      }`}>
+                        {disp.payType === 'salary' ? 'Salary' : `${disp.commissionPercentage}%`}
                       </span>
                     </div>
                     {disp.phone && <div className="text-xs text-steel mt-0.5">{disp.phone}</div>}
@@ -422,7 +450,9 @@ export function DispatchersPage({
                   </div>
                   <div>
                     <div className="text-[10px] text-steel uppercase">Earned</div>
-                    <div className="font-bold text-emerald-600">{formatCurrency(stats.dispatcherPay)}</div>
+                    <div className="font-bold text-emerald-600">
+                      {disp.payType === 'salary' ? '—' : formatCurrency(stats.dispatcherPay)}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -555,7 +585,7 @@ export function DispatchersPage({
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {visibleLoads.map(load => {
                   const isEditingRow = editingLoadId === load.id;
-                  const { compPct, dispPct, companyFee, dispatcherPay } = getLoadMetrics(
+                  const { compPct, dispPct, companyFee, dispatcherPay, isSalary } = getLoadMetrics(
                     isEditingRow ? { ...load, ...editLoadForm } : load
                   );
                   const route =
@@ -759,21 +789,25 @@ export function DispatchersPage({
                         <div className="text-[10px]">({compPct}%)</div>
                       </td>
                       <td className="px-4 py-3 text-center">
-                        <div className="inline-flex items-center gap-1">
-                          <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="0.5"
-                            value={dispPct}
-                            onChange={e => handleLoadDispatcherPctChange(load, e.target.value)}
-                            className="w-16 text-center text-xs font-semibold bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-md py-1 px-1.5 text-ink dark:text-gray-200 focus:outline-none focus:border-signal"
-                          />
-                          <span className="text-xs text-steel">%</span>
-                        </div>
+                        {isSalary ? (
+                          <span className="text-xs text-steel">—</span>
+                        ) : (
+                          <div className="inline-flex items-center gap-1">
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.5"
+                              value={dispPct}
+                              onChange={e => handleLoadDispatcherPctChange(load, e.target.value)}
+                              className="w-16 text-center text-xs font-semibold bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-md py-1 px-1.5 text-ink dark:text-gray-200 focus:outline-none focus:border-signal"
+                            />
+                            <span className="text-xs text-steel">%</span>
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-emerald-600">
-                        {formatCurrency(dispatcherPay)}
+                        {isSalary ? <span className="text-steel font-normal">—</span> : formatCurrency(dispatcherPay)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <button

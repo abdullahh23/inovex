@@ -593,7 +593,7 @@ export function DashboardPage({
                           </div>
                           <div className="text-sm font-bold truncate">{disp.name}</div>
                           <div className={`text-[11px] font-semibold mt-0.5 ${isSelected ? 'text-white/90' : 'text-emerald-600'}`}>
-                            {disp.commissionPercentage}% Commission
+                            {disp.payType === 'salary' ? 'Salary Based' : `${disp.commissionPercentage}% Commission`}
                           </div>
                         </div>
                         <div
