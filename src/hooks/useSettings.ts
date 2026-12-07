@@ -89,7 +89,7 @@ export function useSettings() {
   const [hasDispatcherColumn, setHasDispatcherColumn] = useState(true);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const fetchSettings = useCallback(async () => {
     if (!targetUserId) {
       setCompanyState(defaultCompany);
       setCarrierState(defaultCarrier);
@@ -99,53 +99,63 @@ export function useSettings() {
       return;
     }
 
-    (async () => {
-      setLoading(true);
-      const { data, error } = await supabase
+    setLoading(true);
+    const { data, error } = await supabase
+      .from('user_settings')
+      .select('company, carrier, saved_carriers, saved_dispatchers')
+      .eq('user_id', targetUserId)
+      .single();
+
+    if (error && isMissingColumnError(error)) {
+      setHasDispatcherColumn(false);
+      const { data: fallback } = await supabase
         .from('user_settings')
-        .select('company, carrier, saved_carriers, saved_dispatchers')
+        .select('company, carrier, saved_carriers')
         .eq('user_id', targetUserId)
         .single();
-
-      if (error && isMissingColumnError(error)) {
-        setHasDispatcherColumn(false);
-        const { data: fallback } = await supabase
-          .from('user_settings')
-          .select('company, carrier, saved_carriers')
-          .eq('user_id', targetUserId)
-          .single();
-        if (fallback) {
-          const comp = { ...defaultCompany, ...(fallback.company as CompanySettings) };
-          const carr = { ...defaultCarrier, ...(fallback.carrier as CarrierSettings) };
-          const rawCarriers = (fallback as { saved_carriers?: SavedCarrier[] }).saved_carriers ?? [];
-          const migratedCarriers = migrateLegacyCarriers(rawCarriers, carr, comp);
-          setCompanyState(comp);
-          setCarrierState({ ...carr, dispatchPercentage: carr.dispatchPercentage ?? comp.dispatchPercentage ?? 10 });
-          setSavedCarriers(migratedCarriers);
-        }
-        setSavedDispatchers(readLocalDispatchers(targetUserId));
-      } else if (data) {
-        setHasDispatcherColumn(true);
-        const comp = { ...defaultCompany, ...(data.company as CompanySettings) };
-        const carr = { ...defaultCarrier, ...(data.carrier as CarrierSettings) };
-        const rawCarriers = (data as { saved_carriers?: SavedCarrier[] }).saved_carriers ?? [];
+      if (fallback) {
+        const comp = { ...defaultCompany, ...(fallback.company as CompanySettings) };
+        const carr = { ...defaultCarrier, ...(fallback.carrier as CarrierSettings) };
+        const rawCarriers = (fallback as { saved_carriers?: SavedCarrier[] }).saved_carriers ?? [];
         const migratedCarriers = migrateLegacyCarriers(rawCarriers, carr, comp);
         setCompanyState(comp);
         setCarrierState({ ...carr, dispatchPercentage: carr.dispatchPercentage ?? comp.dispatchPercentage ?? 10 });
         setSavedCarriers(migratedCarriers);
-        const dbDispatchers = (data as { saved_dispatchers?: Dispatcher[] }).saved_dispatchers;
-        if (Array.isArray(dbDispatchers) && dbDispatchers.length > 0) {
-          setSavedDispatchers(dbDispatchers);
-          writeLocalDispatchers(targetUserId, dbDispatchers);
-        } else {
-          setSavedDispatchers(dbDispatchers ?? readLocalDispatchers(targetUserId));
-        }
-      } else {
-        setSavedDispatchers(readLocalDispatchers(targetUserId));
       }
-      setLoading(false);
-    })();
-  }, [targetUserId, user]);
+      setSavedDispatchers(readLocalDispatchers(targetUserId));
+    } else if (data) {
+      setHasDispatcherColumn(true);
+      const comp = { ...defaultCompany, ...(data.company as CompanySettings) };
+      const carr = { ...defaultCarrier, ...(data.carrier as CarrierSettings) };
+      const rawCarriers = (data as { saved_carriers?: SavedCarrier[] }).saved_carriers ?? [];
+      const migratedCarriers = migrateLegacyCarriers(rawCarriers, carr, comp);
+      setCompanyState(comp);
+      setCarrierState({ ...carr, dispatchPercentage: carr.dispatchPercentage ?? comp.dispatchPercentage ?? 10 });
+      setSavedCarriers(migratedCarriers);
+      const dbDispatchers = (data as { saved_dispatchers?: Dispatcher[] }).saved_dispatchers;
+      if (Array.isArray(dbDispatchers) && dbDispatchers.length > 0) {
+        setSavedDispatchers(dbDispatchers);
+        writeLocalDispatchers(targetUserId, dbDispatchers);
+      } else {
+        setSavedDispatchers(dbDispatchers ?? readLocalDispatchers(targetUserId));
+      }
+    } else {
+      setSavedDispatchers(readLocalDispatchers(targetUserId));
+    }
+    setLoading(false);
+  }, [targetUserId]);
+
+  useEffect(() => {
+    fetchSettings();
+  }, [fetchSettings]);
+
+  // Auto-sync owner changes (drivers, payType, commission %) for logged-in dispatchers
+  useEffect(() => {
+    if (!isDispatcherUser) return;
+    const onFocus = () => { fetchSettings(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [isDispatcherUser, fetchSettings]);
 
   const persist = useCallback(
     async (

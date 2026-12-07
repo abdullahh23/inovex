@@ -128,6 +128,13 @@ export function useLoads() {
     fetchLoads();
   }, [fetchLoads]);
 
+  useEffect(() => {
+    if (!isDispatcherUser) return;
+    const onFocus = () => { fetchLoads(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [isDispatcherUser, fetchLoads]);
+
   const addLoad = useCallback(async (load: Load, source: 'extract' | 'manual' = 'extract') => {
     if (!user || !targetUserId) throw new Error('You must be signed in to add loads.');
     const maxOrder = loads.reduce((m, l) => Math.max(m, l.sortOrder ?? 0), 0);
