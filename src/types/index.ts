@@ -19,6 +19,7 @@ export interface Load {
   sortOrder?: number;
   savedToRecord?: boolean;
   dispatcherPaid?: boolean;
+  createdAt?: string;
 }
 
 export interface CompanySettings {

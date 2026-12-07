@@ -7,7 +7,7 @@ import { UploadZone } from '../components/UploadZone';
 import { ManualLoadModal } from '../components/loads/ManualLoadModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { MonthFilterBar, getLoadMonthKey } from '../components/MonthFilterBar';
-import { calcDispatcherCommission, formatCurrency, formatDate, generateId } from '../lib/calc';
+import { calcDispatcherCommission, formatCurrency, formatDateWithDay, generateId } from '../lib/calc';
 import type { Load, SavedCarrier } from '../types';
 
 export function DispatcherPortalPage() {
@@ -23,6 +23,8 @@ export function DispatcherPortalPage() {
 
   const [selectedDriverId, setSelectedDriverId] = useState<string>('');
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [sortOrder, setSortOrder] = useState<'date_desc' | 'date_asc'>('date_desc');
+  const [selectedLoadIds, setSelectedLoadIds] = useState<Set<string>>(new Set());
   const [manualOpen, setManualOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -77,10 +79,50 @@ export function DispatcherPortalPage() {
     setTimeout(() => setNotice(null), 3500);
   };
 
-  const visibleLoads = useMemo(
-    () => (selectedMonth === 'all' ? allLoads : allLoads.filter(l => getLoadMonthKey(l) === selectedMonth)),
-    [allLoads, selectedMonth]
-  );
+  const visibleLoads = useMemo(() => {
+    const filtered = selectedMonth === 'all'
+      ? allLoads
+      : allLoads.filter(l => getLoadMonthKey(l) === selectedMonth);
+    return [...filtered].sort((a, b) => {
+      const da = (a.pickupDate || a.createdAt || '').slice(0, 10);
+      const db = (b.pickupDate || b.createdAt || '').slice(0, 10);
+      return sortOrder === 'date_desc' ? db.localeCompare(da) : da.localeCompare(db);
+    });
+  }, [allLoads, selectedMonth, sortOrder]);
+
+  const selectedSummary = useMemo(() => {
+    let count = 0;
+    let gross = 0;
+    let dispatcherPay = 0;
+    for (const l of visibleLoads) {
+      if (!selectedLoadIds.has(l.id)) continue;
+      count += 1;
+      gross += Number(l.grossAmount) || 0;
+      if (!isSalary) {
+        const compPct = l.companyDispatchPct ?? defaultCompanyPct;
+        const dispPct = l.dispatcherCommissionPct ?? myPct;
+        dispatcherPay += calcDispatcherCommission(l.grossAmount, compPct, dispPct).dispatcherPay;
+      }
+    }
+    return { count, gross, dispatcherPay };
+  }, [visibleLoads, selectedLoadIds, isSalary, defaultCompanyPct, myPct]);
+
+  const allVisibleSelected = visibleLoads.length > 0 && visibleLoads.every(l => selectedLoadIds.has(l.id));
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedLoadIds(new Set());
+    } else {
+      setSelectedLoadIds(new Set(visibleLoads.map(l => l.id)));
+    }
+  };
+  const toggleSelectOne = (id: string) => {
+    setSelectedLoadIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const summary = useMemo(() => {
     let gross = 0;
@@ -148,12 +190,30 @@ export function DispatcherPortalPage() {
           </div>
         )}
 
-        {/* Month Filter */}
-        <MonthFilterBar
-          loads={allLoads}
-          selectedMonth={selectedMonth}
-          onSelectMonth={setSelectedMonth}
-        />
+        {/* Month Filter + Monthly Sort */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <MonthFilterBar
+            loads={allLoads}
+            selectedMonth={selectedMonth}
+            onSelectMonth={month => {
+              setSelectedMonth(month);
+              setSelectedLoadIds(new Set());
+            }}
+          />
+          {allLoads.length > 0 && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-bold uppercase tracking-wider text-steel">Sort:</span>
+              <select
+                value={sortOrder}
+                onChange={e => setSortOrder(e.target.value as 'date_desc' | 'date_asc')}
+                className="border border-gray-200 dark:border-gray-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white dark:bg-gray-900 text-ink dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-signal/20"
+              >
+                <option value="date_desc">Newest Month First</option>
+                <option value="date_asc">Oldest Month First</option>
+              </select>
+            </div>
+          )}
+        </div>
 
         {/* Summary Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -259,9 +319,36 @@ export function DispatcherPortalPage() {
 
         {/* My Booked Loads Excel-Style Table */}
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg shadow-panel overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800">
-            <h2 className="text-sm font-semibold">My Booked Loads ({visibleLoads.length})</h2>
-            <p className="text-xs text-steel mt-0.5">Green rows are Paid by company; Red rows are Unpaid.</p>
+          <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">My Booked Loads ({visibleLoads.length})</h2>
+              <p className="text-xs text-steel mt-0.5">
+                Green rows are Paid by company; Red rows are Unpaid. Select rows to calculate your total commission.
+              </p>
+            </div>
+            {selectedSummary.count > 0 && (
+              <div className="flex flex-wrap items-center gap-3 bg-signal/5 border border-signal/25 rounded-lg px-3.5 py-2 text-xs">
+                <span className="font-bold text-signal">
+                  {selectedSummary.count} load{selectedSummary.count !== 1 ? 's' : ''} selected
+                </span>
+                <span className="text-steel">
+                  Gross: <strong className="text-ink dark:text-gray-100">{formatCurrency(selectedSummary.gross)}</strong>
+                </span>
+                <span className="text-steel">
+                  My Commission:{' '}
+                  <strong className="text-emerald-600">
+                    {isSalary ? 'Salary' : formatCurrency(selectedSummary.dispatcherPay)}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLoadIds(new Set())}
+                  className="text-steel hover:text-ink font-semibold underline ml-1"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
           </div>
 
           {visibleLoads.length === 0 ? (
@@ -275,7 +362,16 @@ export function DispatcherPortalPage() {
               <table className="w-full text-sm border-collapse border border-gray-200 dark:border-gray-700">
                 <thead>
                   <tr className="text-[11px] font-semibold uppercase tracking-wider text-steel bg-lane dark:bg-gray-800 border-b-2 border-gray-300 dark:border-gray-700 divide-x divide-gray-200 dark:divide-gray-700">
-                    <th className="px-4 py-3 text-left">Load # / Date</th>
+                    <th className="px-3 py-3 text-center w-10">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAll}
+                        title="Select all visible loads"
+                        className="rounded border-gray-300 text-signal focus:ring-signal cursor-pointer"
+                      />
+                    </th>
+                    <th className="px-4 py-3 text-left">Load # / Date &amp; Day</th>
                     <th className="px-4 py-3 text-left">Driver</th>
                     <th className="px-4 py-3 text-left">Broker &amp; Route</th>
                     <th className="px-4 py-3 text-right">Gross</th>
@@ -306,6 +402,14 @@ export function DispatcherPortalPage() {
                     if (isEditingRow) {
                       return (
                         <tr key={load.id} className="bg-blue-50/60 dark:bg-gray-800/60 divide-x divide-gray-200/80 dark:divide-gray-700">
+                          <td className="px-3 py-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={selectedLoadIds.has(load.id)}
+                              onChange={() => toggleSelectOne(load.id)}
+                              className="rounded border-gray-300 text-signal focus:ring-signal cursor-pointer"
+                            />
+                          </td>
                           <td className="px-3 py-2.5 space-y-1">
                             <input
                               type="text"
@@ -417,9 +521,24 @@ export function DispatcherPortalPage() {
                             : 'bg-red-50/80 hover:bg-red-100/70 dark:bg-red-950/30 border-l-red-500'
                         }`}
                       >
+                        <td className="px-3 py-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={selectedLoadIds.has(load.id)}
+                            onChange={() => toggleSelectOne(load.id)}
+                            className="rounded border-gray-300 text-signal focus:ring-signal cursor-pointer"
+                          />
+                        </td>
                         <td className="px-4 py-3">
                           <div className="font-mono font-semibold text-xs">#{load.loadNumber || '—'}</div>
-                          <div className="text-[11px] text-steel">{formatDate(load.pickupDate) || '—'}</div>
+                          <div className="text-[11px] text-ink dark:text-gray-300">
+                            {formatDateWithDay(load.pickupDate) || '—'}
+                          </div>
+                          {load.createdAt && (
+                            <div className="text-[10px] text-steel mt-0.5">
+                              Added: {formatDateWithDay(load.createdAt)}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <span className="inline-flex items-center gap-1.5 text-xs font-medium">

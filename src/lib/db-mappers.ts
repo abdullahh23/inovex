@@ -22,6 +22,7 @@ type LoadRow = {
   sort_order?: number | null;
   saved_to_record?: boolean | null;
   dispatcher_paid?: boolean | null;
+  created_at?: string | null;
 };
 
 export function rowToLoad(row: LoadRow): Load {
@@ -36,6 +37,7 @@ export function rowToLoad(row: LoadRow): Load {
     destinationCity: row.destination_city,
     destinationState: row.destination_state,
     source: row.source as 'extract' | 'manual',
+    ...(row.created_at ? { createdAt: row.created_at } : {}),
     ...(row.driver_id ? { driverId: row.driver_id } : {}),
     ...(row.driver_name ? { driverName: row.driver_name } : {}),
     ...(row.dispatcher_id ? { dispatcherId: row.dispatcher_id } : {}),

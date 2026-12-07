@@ -41,6 +41,29 @@ export function formatDate(dateStr: string): string {
   }
 }
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** Formats a YYYY-MM-DD or ISO timestamp as "MM/DD/YYYY (Day)". */
+export function formatDateWithDay(dateStr?: string): string {
+  if (!dateStr) return '';
+  const trimmed = dateStr.trim();
+  const isoDateMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoDateMatch) {
+    const [, y, m, d] = isoDateMatch;
+    const dt = new Date(Number(y), Number(m) - 1, Number(d));
+    const day = Number.isNaN(dt.getTime()) ? '' : WEEKDAYS[dt.getDay()];
+    return day ? `${m}/${d}/${y} (${day})` : `${m}/${d}/${y}`;
+  }
+  const dt = new Date(trimmed);
+  if (!Number.isNaN(dt.getTime())) {
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    const y = dt.getFullYear();
+    return `${m}/${d}/${y} (${WEEKDAYS[dt.getDay()]})`;
+  }
+  return trimmed;
+}
+
 export function generateId(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
