@@ -1,4 +1,4 @@
-import type { Load } from '../types';
+import type { Load, SavedCarrier } from '../types';
 
 export function calcTotals(loads: Load[], dispatchPercentage: number) {
   const totalGrossRevenue = loads.reduce((sum, l) => sum + (l.grossAmount || 0), 0);
@@ -86,4 +86,31 @@ export function getCurrentWeekLabel(): string {
   const fmt = (d: Date) =>
     `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}/${d.getFullYear()}`;
   return `Week of ${fmt(start)} – ${fmt(end)}`;
+}
+
+/** Display label combining Carrier Company Name + individual Driver Name (if set). */
+export function formatCarrierDriverLabel(
+  driver: Pick<SavedCarrier, 'carrierName' | 'driverName'>
+): string {
+  const comp = (driver.carrierName || '').trim();
+  const person = (driver.driverName || '').trim();
+  return person ? `${comp} — ${person}` : comp;
+}
+
+/** Matches a load strictly to a specific SavedCarrier/driver without mixing same-company drivers. */
+export function doesLoadMatchDriver(
+  load: Pick<Load, 'driverId' | 'driverName'>,
+  driver: Pick<SavedCarrier, 'id' | 'carrierName' | 'driverName'>,
+  allDrivers: Pick<SavedCarrier, 'id' | 'carrierName'>[] = []
+): boolean {
+  if (load.driverId) {
+    return load.driverId === driver.id;
+  }
+  const label = formatCarrierDriverLabel(driver);
+  if (load.driverName && load.driverName === label) return true;
+  if (load.driverName && load.driverName === driver.carrierName) {
+    const sameCompanyCount = allDrivers.filter(d => d.carrierName === driver.carrierName).length;
+    return sameCompanyCount <= 1 || !driver.driverName;
+  }
+  return false;
 }

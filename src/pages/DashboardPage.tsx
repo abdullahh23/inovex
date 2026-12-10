@@ -11,7 +11,7 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { MonthFilterBar, getLoadMonthKey } from '../components/MonthFilterBar';
 import type { Load, CompanySettings, CarrierSettings, SavedCarrier, Dispatcher } from '../types';
 import type { Profile } from '../lib/supabase';
-import { calcTotals } from '../lib/calc';
+import { calcTotals, formatCarrierDriverLabel } from '../lib/calc';
 import { fetchUserInvoices } from '../lib/invoices';
 
 interface DashboardPageProps {
@@ -152,7 +152,7 @@ export function DashboardPage({
     ...(selectedDriverObj
       ? {
           driverId: selectedDriverObj.id,
-          driverName: selectedDriverObj.carrierName,
+          driverName: formatCarrierDriverLabel(selectedDriverObj),
           companyDispatchPct: selectedDriverObj.dispatchPercentage ?? effectiveDispatchPct,
         }
       : carrier.carrierName
@@ -189,7 +189,7 @@ export function DashboardPage({
       ...(!data.driverId && selectedDriverObj
         ? {
             driverId: selectedDriverObj.id,
-            driverName: selectedDriverObj.carrierName,
+            driverName: formatCarrierDriverLabel(selectedDriverObj),
             companyDispatchPct: selectedDriverObj.dispatchPercentage ?? effectiveDispatchPct,
           }
         : !data.driverName && carrier.carrierName
@@ -216,7 +216,7 @@ export function DashboardPage({
     if (targetLoad && onUpdateLoad) {
       await onUpdateLoad(targetLoad.id, {
         driverId: driver.id,
-        driverName: driver.carrierName,
+        driverName: formatCarrierDriverLabel(driver),
         companyDispatchPct: driver.dispatchPercentage ?? effectiveDispatchPct,
       });
     }
@@ -245,7 +245,7 @@ export function DashboardPage({
       ...(driver
         ? {
             driverId: driver.id,
-            driverName: driver.carrierName,
+            driverName: formatCarrierDriverLabel(driver),
             companyDispatchPct: driver.dispatchPercentage ?? effectiveDispatchPct,
           }
         : {}),
@@ -285,7 +285,7 @@ export function DashboardPage({
         ...(driver
           ? {
               driverId: driver.id,
-              driverName: driver.carrierName,
+              driverName: formatCarrierDriverLabel(driver),
               companyDispatchPct: driver.dispatchPercentage ?? effectiveDispatchPct,
             }
           : {}),
@@ -540,7 +540,7 @@ export function DashboardPage({
                           <div className={`text-[10px] font-semibold uppercase tracking-widest mb-1 ${isSelected ? 'text-white/75' : 'text-steel'}`}>
                             Driver • {driver.dispatchPercentage ?? company.dispatchPercentage ?? 10}%
                           </div>
-                          <div className="text-sm font-bold truncate">{driver.carrierName}</div>
+                          <div className="text-sm font-bold truncate">{formatCarrierDriverLabel(driver)}</div>
                           {(driver.mcNumber || driver.truckNumber) && (
                             <div className={`text-[11px] mt-0.5 truncate ${isSelected ? 'text-white/80' : 'text-steel'}`}>
                               {[driver.mcNumber, driver.truckNumber].filter(Boolean).join(' • ')}

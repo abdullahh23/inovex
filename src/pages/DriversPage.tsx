@@ -1,8 +1,8 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Truck, Plus, CheckCircle, Edit2, Trash2, History, X, FileText, ArrowUpDown, Percent } from 'lucide-react';
+import { Truck, Plus, CheckCircle, Edit2, Trash2, History, X, FileText, ArrowUpDown, Percent, UserPlus } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { CarrierSettings, SavedCarrier, Dispatcher, Load } from '../types';
-import { formatCurrency } from '../lib/calc';
+import { formatCurrency, formatCarrierDriverLabel, doesLoadMatchDriver } from '../lib/calc';
 import { LoadTable } from '../components/LoadTable';
 import { ConfirmModal } from '../components/ConfirmModal';
 
@@ -23,6 +23,7 @@ interface DriversPageProps {
 
 const emptyForm: Omit<SavedCarrier, 'id'> = {
   carrierName: '',
+  driverName: '',
   carrierAddress: '',
   mcNumber: '',
   carrierPhone: '',
@@ -51,6 +52,7 @@ export function DriversPage({
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [deleteDriverTarget, setDeleteDriverTarget] = useState<SavedCarrier | null>(null);
+  const [selectedLoadIds, setSelectedLoadIds] = useState<Set<string>>(new Set());
 
   // Auto-select active driver or first saved driver for viewing open loads
   useEffect(() => {
@@ -69,6 +71,7 @@ export function DriversPage({
     try {
       const cleaned: Omit<SavedCarrier, 'id'> = {
         carrierName: form.carrierName.trim(),
+        driverName: form.driverName?.trim() || '',
         carrierAddress: form.carrierAddress.trim(),
         mcNumber: form.mcNumber.trim(),
         carrierPhone: form.carrierPhone.trim(),
@@ -99,12 +102,27 @@ export function DriversPage({
     setEditingId(driver.id);
     setForm({
       carrierName: driver.carrierName,
+      driverName: driver.driverName || '',
       carrierAddress: driver.carrierAddress,
       mcNumber: driver.mcNumber,
       carrierPhone: driver.carrierPhone,
       truckNumber: driver.truckNumber || '',
       dispatchPercentage: driver.dispatchPercentage ?? companyDispatchPct ?? 10,
     });
+  };
+
+  const startAddSameCompany = (driver: SavedCarrier) => {
+    setEditingId(null);
+    setForm({
+      carrierName: driver.carrierName,
+      driverName: '',
+      carrierAddress: driver.carrierAddress,
+      mcNumber: driver.mcNumber,
+      carrierPhone: driver.carrierPhone,
+      truckNumber: '',
+      dispatchPercentage: driver.dispatchPercentage ?? companyDispatchPct ?? 10,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const cancelEdit = () => {
@@ -118,9 +136,7 @@ export function DriversPage({
     (carrier.mcNumber || '') === (d.mcNumber || '');
 
   const getDriverOpenLoads = (driver: SavedCarrier) =>
-    openLoads.filter(
-      l => l.driverId === driver.id || (!l.driverId && l.driverName === driver.carrierName)
-    );
+    openLoads.filter(l => doesLoadMatchDriver(l, driver, savedCarriers));
 
   const selectedDriver = savedCarriers.find(d => d.id === selectedDriverId) || null;
   const selectedDriverLoads = useMemo(
@@ -156,10 +172,37 @@ export function DriversPage({
     await onReorderLoads(mergedOrder);
   };
 
-  const handleGenerateInvoiceForDriver = async (driver: SavedCarrier) => {
+  const handleGenerateInvoiceForDriver = async (driver: SavedCarrier, onlySelected = false) => {
     await onSelectActiveDriver(driver.id);
+    if (onlySelected && selectedLoadIds.size > 0) {
+      const ids = Array.from(selectedLoadIds).join(',');
+      navigate(`/invoice?driver=${driver.id}&loads=${encodeURIComponent(ids)}`);
+      return;
+    }
     navigate(`/invoice?driver=${driver.id}`);
   };
+
+  const toggleSelectLoad = (id: string) => {
+    setSelectedLoadIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedDriverLoads.length > 0 && selectedDriverLoads.every(l => selectedLoadIds.has(l.id))) {
+      setSelectedLoadIds(new Set());
+    } else {
+      setSelectedLoadIds(new Set(selectedDriverLoads.map(l => l.id)));
+    }
+  };
+
+  const selectedInvoiceTotal = useMemo(
+    () => selectedDriverLoads.filter(l => selectedLoadIds.has(l.id)).reduce((s, l) => s + (l.grossAmount || 0), 0),
+    [selectedDriverLoads, selectedLoadIds]
+  );
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 animate-fade-in">
@@ -207,14 +250,26 @@ export function DriversPage({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
-              Driver / Carrier Name *
+              Carrier Company Name *
             </label>
             <input
               type="text"
               required
               value={form.carrierName}
               onChange={e => setForm(p => ({ ...p, carrierName: e.target.value }))}
-              placeholder="e.g. John Doe / Swift Trucking LLC"
+              placeholder="e.g. Swift Trucking LLC"
+              className="w-full border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-2.5 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
+            />
+          </div>
+          <div>
+            <label className="block text-xxs font-bold text-steel uppercase tracking-widest mb-1.5">
+              Driver Name (If multiple drivers in company)
+            </label>
+            <input
+              type="text"
+              value={form.driverName || ''}
+              onChange={e => setForm(p => ({ ...p, driverName: e.target.value }))}
+              placeholder="e.g. Ali Khan (optional)"
               className="w-full border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-2.5 text-sm text-ink dark:text-gray-200 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-signal/20 focus:border-signal"
             />
           </div>
@@ -326,7 +381,10 @@ export function DriversPage({
               return (
                 <div
                   key={driver.id}
-                  onClick={() => setSelectedDriverId(driver.id)}
+                  onClick={() => {
+                    setSelectedDriverId(driver.id);
+                    setSelectedLoadIds(new Set());
+                  }}
                   className={`cursor-pointer bg-white dark:bg-gray-900 rounded-xl p-5 border transition-all shadow-card ${
                     isViewing
                       ? 'border-signal ring-2 ring-signal/20'
@@ -337,7 +395,7 @@ export function DriversPage({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="font-bold text-ink dark:text-gray-100 text-base truncate">
-                          {driver.carrierName}
+                          {formatCarrierDriverLabel(driver)}
                         </h3>
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-signal border border-blue-100">
                           {driver.dispatchPercentage ?? companyDispatchPct ?? 10}% Dispatch
@@ -357,6 +415,14 @@ export function DriversPage({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0" onClick={e => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => startAddSameCompany(driver)}
+                        title="Add another driver under this carrier company"
+                        className="p-1.5 text-steel hover:text-emerald-600 rounded-md hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors"
+                      >
+                        <UserPlus size={14} />
+                      </button>
                       <button
                         type="button"
                         onClick={() => startEdit(driver)}
@@ -426,10 +492,10 @@ export function DriversPage({
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-gray-100 dark:border-gray-800">
             <div>
               <h2 className="text-sm font-bold text-ink dark:text-gray-100">
-                {selectedDriver.carrierName} — Open Loads ({selectedDriverLoads.length})
+                {formatCarrierDriverLabel(selectedDriver)} — Open Loads ({selectedDriverLoads.length})
               </h2>
               <p className="text-xs text-steel mt-0.5">
-                Edit details or arrange load order before generating the invoice. Uninvoiced total:{' '}
+                Select specific loads to invoice only those (remaining loads stay here), or reassign a load&apos;s driver directly in the table. Uninvoiced total:{' '}
                 <strong className="text-ink dark:text-gray-200">{formatCurrency(selectedDriverGross)}</strong>
               </p>
             </div>
@@ -447,11 +513,13 @@ export function DriversPage({
               <button
                 type="button"
                 disabled={selectedDriverLoads.length === 0}
-                onClick={() => handleGenerateInvoiceForDriver(selectedDriver)}
+                onClick={() => handleGenerateInvoiceForDriver(selectedDriver, true)}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-signal text-white text-xs font-bold hover:bg-signal/90 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors"
               >
                 <FileText size={14} />
-                Generate Invoice ({selectedDriverLoads.length})
+                {selectedLoadIds.size > 0
+                  ? `Generate Invoice (${selectedLoadIds.size} Selected — ${formatCurrency(selectedInvoiceTotal)})`
+                  : `Generate Invoice (${selectedDriverLoads.length})`}
               </button>
             </div>
           </div>
@@ -466,6 +534,9 @@ export function DriversPage({
               onUpdate={onUpdateLoad}
               onMoveUp={id => handleMoveDriverLoad(id, -1)}
               onMoveDown={id => handleMoveDriverLoad(id, 1)}
+              selectedLoadIds={selectedLoadIds}
+              onToggleSelectLoad={toggleSelectLoad}
+              onToggleSelectAll={toggleSelectAll}
             />
           </div>
         </section>

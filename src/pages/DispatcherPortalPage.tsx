@@ -7,7 +7,7 @@ import { UploadZone } from '../components/UploadZone';
 import { ManualLoadModal } from '../components/loads/ManualLoadModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { MonthFilterBar, getLoadMonthKey } from '../components/MonthFilterBar';
-import { calcDispatcherCommission, formatCurrency, formatDateWithDay, generateId } from '../lib/calc';
+import { calcDispatcherCommission, formatCurrency, formatDateWithDay, formatCarrierDriverLabel, generateId } from '../lib/calc';
 import type { Load, SavedCarrier } from '../types';
 
 export function DispatcherPortalPage() {
@@ -50,7 +50,7 @@ export function DispatcherPortalPage() {
       ...(drv
         ? {
             driverId: drv.id,
-            driverName: drv.carrierName,
+            driverName: formatCarrierDriverLabel(drv),
             companyDispatchPct: drv.dispatchPercentage ?? defaultCompanyPct,
           }
         : { companyDispatchPct: defaultCompanyPct }),
@@ -301,7 +301,7 @@ export function DispatcherPortalPage() {
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-bold truncate">{driver.carrierName}</div>
+                        <div className="text-xs font-bold truncate">{formatCarrierDriverLabel(driver)}</div>
                         {driver.mcNumber && (
                           <div className={`text-[10px] truncate ${selected ? 'text-white/80' : 'text-steel'}`}>
                             {driver.mcNumber}

@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppLoads, useAppSettings } from '../contexts/DataContext';
 import { InvoicePage } from './InvoicePage';
-import { generateInvoiceNumber, getCurrentWeekLabel } from '../lib/calc';
+import { generateInvoiceNumber, getCurrentWeekLabel, doesLoadMatchDriver, formatCarrierDriverLabel } from '../lib/calc';
 import { saveInvoice } from '../lib/invoices';
 import { printInvoice, downloadInvoicePDF } from '../lib/pdf';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -16,6 +16,11 @@ export function InvoiceRoute() {
   const { company, carrier, savedCarriers, saveCompany, loadSavedCarrier } = useAppSettings();
   const [searchParams] = useSearchParams();
   const driverParam = searchParams.get('driver');
+  const loadsParam = searchParams.get('loads');
+  const selectedLoadIdSet = useMemo(
+    () => (loadsParam ? new Set(loadsParam.split(',').filter(Boolean)) : null),
+    [loadsParam]
+  );
 
   // Resolve default driver ID cleanly so we never mix multiple drivers' loads by accident
   const activeSavedDriver = useMemo(() => {
@@ -77,7 +82,7 @@ export function InvoiceRoute() {
       const found = (savedCarriers ?? []).find(d => d.id === selectedDriverFilter);
       if (found) {
         return {
-          carrierName: found.carrierName,
+          carrierName: formatCarrierDriverLabel(found),
           carrierAddress: found.carrierAddress,
           mcNumber: found.mcNumber,
           carrierPhone: found.carrierPhone,
@@ -102,20 +107,24 @@ export function InvoiceRoute() {
     [company, activeDriver.dispatchPercentage]
   );
 
-  // Strictly filter loads belonging to the selected driver (never bleed other drivers' loads into Bill To)
+  // Strictly filter loads belonging to the selected driver (and optional selected load IDs)
   const filteredLoads = useMemo(() => {
+    let base = loads;
     if (selectedDriverFilter === 'all') {
       if ((savedCarriers ?? []).length === 0 && activeDriver.carrierName) {
-        return loads.filter(l => !l.driverName || l.driverName === activeDriver.carrierName);
+        base = loads.filter(l => !l.driverName || l.driverName === activeDriver.carrierName);
       }
-      return loads;
+    } else {
+      const target = (savedCarriers ?? []).find(d => d.id === selectedDriverFilter);
+      if (target) {
+        base = loads.filter(l => doesLoadMatchDriver(l, target, savedCarriers ?? []));
+      }
     }
-    const target = (savedCarriers ?? []).find(d => d.id === selectedDriverFilter);
-    if (!target) return loads;
-    return loads.filter(
-      l => l.driverId === target.id || (!l.driverId && l.driverName === target.carrierName)
-    );
-  }, [loads, selectedDriverFilter, savedCarriers, activeDriver.carrierName]);
+    if (selectedLoadIdSet && selectedLoadIdSet.size > 0) {
+      base = base.filter(l => selectedLoadIdSet.has(l.id));
+    }
+    return base;
+  }, [loads, selectedDriverFilter, savedCarriers, activeDriver.carrierName, selectedLoadIdSet]);
 
   const handleDriverFilterChange = async (driverId: string) => {
     setSelectedDriverFilter(driverId);

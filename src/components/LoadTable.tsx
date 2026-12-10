@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Trash2, Edit2, Check, X, Sparkles, FileInput, Truck, UserCheck, ArrowUp, ArrowDown, BookmarkCheck, FileText } from 'lucide-react';
 import type { Load, SavedCarrier, Dispatcher } from '../types';
-import { formatCurrency, formatDate } from '../lib/calc';
+import { formatCurrency, formatDate, formatCarrierDriverLabel } from '../lib/calc';
 import { ConfirmModal } from './ConfirmModal';
 
 interface LoadTableProps {
@@ -15,6 +15,9 @@ interface LoadTableProps {
   onMoveDown?: (id: string) => void;
   onSaveToRecord?: (load: Load) => void;
   onGenerateInvoice?: (load: Load) => void;
+  selectedLoadIds?: Set<string>;
+  onToggleSelectLoad?: (id: string) => void;
+  onToggleSelectAll?: () => void;
 }
 
 export function LoadTable({
@@ -28,6 +31,9 @@ export function LoadTable({
   onMoveDown,
   onSaveToRecord,
   onGenerateInvoice,
+  selectedLoadIds,
+  onToggleSelectLoad,
+  onToggleSelectAll,
 }: LoadTableProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<Load>>({});
@@ -67,6 +73,17 @@ export function LoadTable({
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="text-[11px] font-semibold uppercase tracking-wider text-steel bg-lane border-b border-gray-200">
+              {onToggleSelectLoad && (
+                <th className="px-3 py-3.5 text-center w-10">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(loads.length > 0 && selectedLoadIds && loads.every(l => selectedLoadIds.has(l.id)))}
+                    onChange={() => onToggleSelectAll?.()}
+                    title="Select all loads"
+                    className="rounded border-gray-300 text-signal focus:ring-signal cursor-pointer"
+                  />
+                </th>
+              )}
               <th className="px-4 py-3.5 text-left">Load Info</th>
               <th className="px-4 py-3.5 text-left">Broker</th>
               <th className="px-4 py-3.5 text-left">Driver / Disp.</th>
@@ -88,6 +105,16 @@ export function LoadTable({
               if (isEditing) {
                 return (
                   <tr key={load.id} className="bg-blue-50/50">
+                    {onToggleSelectLoad && (
+                      <td className="px-3 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedLoadIds?.has(load.id))}
+                          onChange={() => onToggleSelectLoad(load.id)}
+                          className="rounded border-gray-300 text-signal focus:ring-signal cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="px-3 py-2">
                       <input
                         type="text"
@@ -114,7 +141,7 @@ export function LoadTable({
                           setEditForm(prev => ({
                             ...prev,
                             driverId: d?.id,
-                            driverName: d?.carrierName,
+                            driverName: d ? formatCarrierDriverLabel(d) : undefined,
                             companyDispatchPct: d?.dispatchPercentage ?? prev.companyDispatchPct ?? companyDispatchPct,
                           }));
                         }}
@@ -122,7 +149,7 @@ export function LoadTable({
                       >
                         <option value="">Driver (None)</option>
                         {savedCarriers.map(c => (
-                          <option key={c.id} value={c.id}>{c.carrierName}</option>
+                          <option key={c.id} value={c.id}>{formatCarrierDriverLabel(c)}</option>
                         ))}
                       </select>
                       <select
@@ -219,6 +246,16 @@ export function LoadTable({
 
               return (
                 <tr key={load.id} className="hover:bg-blue-50/40 transition-colors duration-100">
+                  {onToggleSelectLoad && (
+                    <td className="px-3 py-3.5 text-center">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedLoadIds?.has(load.id))}
+                        onChange={() => onToggleSelectLoad(load.id)}
+                        className="rounded border-gray-300 text-signal focus:ring-signal cursor-pointer"
+                      />
+                    </td>
+                  )}
                   <td className="px-4 py-3.5">
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-semibold text-ink text-sm">
@@ -238,7 +275,26 @@ export function LoadTable({
                   <td className="px-4 py-3.5 text-ink font-medium">{load.brokerName || '—'}</td>
                   <td className="px-4 py-3.5">
                     <div className="space-y-1 text-xs">
-                      {load.driverName ? (
+                      {savedCarriers.length > 0 && onUpdate ? (
+                        <select
+                          value={load.driverId || savedCarriers.find(c => formatCarrierDriverLabel(c) === load.driverName || c.carrierName === load.driverName)?.id || ''}
+                          onChange={(e) => {
+                            const d = savedCarriers.find(c => c.id === e.target.value);
+                            onUpdate(load.id, {
+                              driverId: d?.id,
+                              driverName: d ? formatCarrierDriverLabel(d) : undefined,
+                              companyDispatchPct: d?.dispatchPercentage ?? load.companyDispatchPct ?? companyDispatchPct,
+                            });
+                          }}
+                          title="Reassign driver"
+                          className="max-w-[190px] bg-white border border-gray-200 hover:border-signal/60 rounded-md px-2 py-1 text-xs font-medium text-ink focus:outline-none focus:ring-2 focus:ring-signal/20"
+                        >
+                          <option value="">Unassigned Driver</option>
+                          {savedCarriers.map(c => (
+                            <option key={c.id} value={c.id}>{formatCarrierDriverLabel(c)}</option>
+                          ))}
+                        </select>
+                      ) : load.driverName ? (
                         <div className="inline-flex items-center gap-1 text-ink font-medium">
                           <Truck size={11} className="text-signal shrink-0" />
                           <span>{load.driverName}</span>
